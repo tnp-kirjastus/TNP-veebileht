@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
-import { getCoverUrlClient } from "@/lib/media-url";
+import { getCoverUrlClient, getCoverSrcSet } from "@/lib/media-url";
 import {
   normalizeIsbn,
   isbn10To13,
   isValidZipEntryPath,
+  coverVariantKey,
 } from "@/lib/media";
 
 describe("media-url", () => {
@@ -44,6 +45,37 @@ describe("media-url", () => {
       const url = getCoverUrlClient("products/x/y.webp");
       expect(url).toBe("https://example.supabase.co/storage/v1/object/public/covers/products/x/y.webp");
     });
+  });
+
+  describe("getCoverSrcSet", () => {
+    it("returns null for null/empty and non-Storage covers", () => {
+      expect(getCoverSrcSet(null)).toBeNull();
+      expect(getCoverSrcSet("")).toBeNull();
+      expect(getCoverSrcSet("https://cdn.example.com/cover.jpg")).toBeNull();
+      expect(getCoverSrcSet("9789916178409.webp")).toBeNull();
+      expect(getCoverSrcSet("products/abc/noext")).toBeNull();
+    });
+
+    it("builds srcset with w400/w800/full variants for Storage keys", () => {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+      const srcSet = getCoverSrcSet("products/abc-123/def456.webp");
+      expect(srcSet).toBe(
+        "https://example.supabase.co/storage/v1/object/public/covers/products/abc-123/def456_w400.webp 400w, " +
+        "https://example.supabase.co/storage/v1/object/public/covers/products/abc-123/def456_w800.webp 800w, " +
+        "https://example.supabase.co/storage/v1/object/public/covers/products/abc-123/def456.webp 1200w",
+      );
+    });
+  });
+});
+
+describe("media — cover variant keys", () => {
+  it("coverVariantKey appends _wN before .webp", () => {
+    expect(coverVariantKey("products/id/hash.webp", 400)).toBe("products/id/hash_w400.webp");
+    expect(coverVariantKey("products/id/hash.webp", 800)).toBe("products/id/hash_w800.webp");
+  });
+
+  it("coverVariantKey replaces only the trailing extension", () => {
+    expect(coverVariantKey("products/id/a.webp.webp", 400)).toBe("products/id/a.webp_w400.webp");
   });
 });
 

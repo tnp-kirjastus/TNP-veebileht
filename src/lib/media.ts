@@ -13,6 +13,11 @@ const WEBP_QUALITY = 86;
 const RECOMMENDED_MIN_WIDTH = 600;
 const RECOMMENDED_MIN_HEIGHT = 900;
 
+// Responsiivsed variandid: iga kaane kõrvale genereeritakse väiksemad versioonid
+// (kaardivaade, tootelehe mobiil). withoutEnlargement — väikest allikat ei
+// puhuta kunstlikult suureks; variant võib siis olla identne täissuurusega.
+export const COVER_VARIANT_WIDTHS = [400, 800] as const;
+
 const ALLOWED_SIGNATURES: Array<[readonly number[], string]> = [
   [[0xff, 0xd8, 0xff], "image/jpeg"],
   [[0x89, 0x50, 0x4e, 0x47], "image/png"],
@@ -117,14 +122,47 @@ export async function processImage(source: Buffer): Promise<{ buffer: Buffer; wi
   };
 }
 
+export interface ImageVariant {
+  width: (typeof COVER_VARIANT_WIDTHS)[number];
+  buffer: Buffer;
+}
+
+/**
+ * Täissuurus + responsiivsed variandid ühest allikast. Variante tekitatakse
+ * alati (ka kitsamast allikast — siis on variant sisu poolest võrdne
+ * täissuurusega), nii kehtib invariant: igal kaanel on _w400/_w800 sõsarfailid
+ * ja storefront võib srcset-i alati usaldada.
+ */
+export async function processImageSet(
+  source: Buffer,
+): Promise<{ full: { buffer: Buffer; width: number; height: number }; variants: ImageVariant[] }> {
+  const full = await processImage(source);
+  const variants: ImageVariant[] = [];
+  for (const width of COVER_VARIANT_WIDTHS) {
+    const buffer = await sharp(source, { limitInputPixels: MAX_PIXELS, failOn: "error" })
+      .rotate()
+      .resize({ width, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: WEBP_QUALITY, effort: 4 })
+      .toBuffer();
+    variants.push({ width, buffer });
+  }
+  return { full, variants };
+}
+
 export function generateObjectKey(productId: string, contentHash: string): string {
   return `products/${productId}/${contentHash}.webp`;
+}
+
+/** `products/<id>/<hash>.webp` → `products/<id>/<hash>_w400.webp` */
+export function coverVariantKey(objectKey: string, width: number): string {
+  return objectKey.replace(/\.webp$/, `_w${width}.webp`);
 }
 
 export async function uploadCover(
   buffer: Buffer,
   productId: string,
   contentHash: string,
+  variants: ImageVariant[] = [],
 ): Promise<string> {
   const db = createAdminClient();
   const objectKey = generateObjectKey(productId, contentHash);
@@ -134,12 +172,21 @@ export async function uploadCover(
     upsert: true,
   });
   if (error) throw new Error(`Üleslaadimine ebaõnnestus: ${error.message}`);
+  for (const variant of variants) {
+    const { error: vErr } = await db.storage.from(BUCKET).upload(coverVariantKey(objectKey, variant.width), variant.buffer, {
+      contentType: "image/webp",
+      cacheControl: "public, max-age=31536000, immutable",
+      upsert: true,
+    });
+    if (vErr) throw new Error(`Variandi üleslaadimine ebaõnnestus: ${vErr.message}`);
+  }
   return objectKey;
 }
 
 export async function removeUnreferencedObject(objectKey: string): Promise<void> {
   const db = createAdminClient();
-  await db.storage.from(BUCKET).remove([objectKey]);
+  const keys = [objectKey, ...COVER_VARIANT_WIDTHS.map((w) => coverVariantKey(objectKey, w))];
+  await db.storage.from(BUCKET).remove(keys);
 }
 
 export async function processAndUpload(
@@ -147,15 +194,15 @@ export async function processAndUpload(
   productId: string,
 ): Promise<MediaUploadResult> {
   try {
-    const processed = await processImage(source);
-    const hash = sha256(processed.buffer);
-    const objectKey = await uploadCover(processed.buffer, productId, hash);
+    const { full, variants } = await processImageSet(source);
+    const hash = sha256(full.buffer);
+    const objectKey = await uploadCover(full.buffer, productId, hash, variants);
     return {
       success: true,
       objectKey,
-      width: processed.width,
-      height: processed.height,
-      byteSize: processed.buffer.byteLength,
+      width: full.width,
+      height: full.height,
+      byteSize: full.buffer.byteLength,
       contentHash: hash,
       error: null,
     };
