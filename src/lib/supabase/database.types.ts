@@ -99,6 +99,7 @@ export type Database = {
       created_at: string | null;
       updated_at: string | null;
       allow_preorder: boolean;
+      is_cat_pick: boolean;
       editions: Json | null;
       };
       Insert: {
@@ -127,6 +128,7 @@ export type Database = {
       created_at?: string | null;
       updated_at?: string | null;
       allow_preorder?: boolean;
+      is_cat_pick?: boolean;
       editions?: Json | null;
       };
       Update: {
@@ -155,6 +157,7 @@ export type Database = {
       created_at?: string | null;
       updated_at?: string | null;
       allow_preorder?: boolean;
+      is_cat_pick?: boolean;
       editions?: Json | null;
       };
       Relationships: [];
@@ -664,6 +667,7 @@ export type Database = {
       is_archived: boolean | null;
       is_featured: boolean | null;
       allow_preorder: boolean | null;
+      is_cat_pick: boolean | null;
       cover_image: string | null;
       editions: Json | null;
       created_at: string | null;
@@ -698,6 +702,7 @@ export type Database = {
       is_archived?: boolean | null;
       is_featured?: boolean | null;
       allow_preorder?: boolean | null;
+      is_cat_pick?: boolean | null;
       cover_image?: string | null;
       editions?: Json | null;
       created_at?: string | null;
@@ -732,6 +737,7 @@ export type Database = {
       is_archived?: boolean | null;
       is_featured?: boolean | null;
       allow_preorder?: boolean | null;
+      is_cat_pick?: boolean | null;
       cover_image?: string | null;
       editions?: Json | null;
       created_at?: string | null;

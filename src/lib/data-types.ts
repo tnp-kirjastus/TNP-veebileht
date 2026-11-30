@@ -17,6 +17,7 @@ export interface Product {
   is_upcoming: boolean;
   is_archived: boolean;
   allow_preorder: boolean;
+  is_cat_pick?: boolean;
   cover_image: string | null;
   series_name: string | null;
   series_slug: string | null;

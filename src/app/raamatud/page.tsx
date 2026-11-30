@@ -16,7 +16,7 @@ import type { Product } from "@/lib/data-types";
 export const dynamic = "force-dynamic";
 
 interface SearchParams {
-  q?: string; category?: string | string[]; origin?: string; sale?: string; upcoming?: string; archive?: string; archived?: string;
+  q?: string; category?: string | string[]; origin?: string; sale?: string; upcoming?: string; archive?: string; archived?: string; kass?: string;
   author?: string; translator?: string; designer?: string; illustrator?: string; editor?: string;
   sort?: string; page?: string; sale_start?: string; sale_end?: string;
 }
@@ -24,10 +24,10 @@ interface SearchParams {
 export async function generateMetadata({ searchParams }: { searchParams: Promise<SearchParams> }): Promise<Metadata> {
   const params = await searchParams;
   const categoryList = params.category ? (Array.isArray(params.category) ? params.category : [params.category]) : [];
-  const hasFilters = !!(params.q || params.sort || params.page || params.origin || params.sale || params.upcoming || params.archive || params.archived || params.author || params.translator || params.designer || params.illustrator || params.editor || categoryList.length > 0);
+  const hasFilters = !!(params.q || params.sort || params.page || params.origin || params.sale || params.upcoming || params.archive || params.archived || params.kass || params.author || params.translator || params.designer || params.illustrator || params.editor || categoryList.length > 0);
   const canonicalPath = categoryList.length > 0 ? `/raamatud?${categoryList.map(c => `category=${encodeURIComponent(c)}`).join("&")}` : "/raamatud";
   return {
-    title: params.q ? `Otsing: ${params.q}` : categoryList.length > 0 ? `${categoryList.join(", ")} — Raamatud` : params.sort === "newest" ? "Uued raamatud" : "Raamatud",
+    title: params.q ? `Otsing: ${params.q}` : categoryList.length > 0 ? `${categoryList.join(", ")} — Raamatud` : params.kass === "true" ? "Kass" : params.sort === "newest" ? "Uued raamatud" : "Raamatud",
     description: "Sirvi raamatuid kategooriate, autorite ja pakkumiste järgi.",
     robots: params.q ? { index: false, follow: true } : undefined,
     alternates: hasFilters ? { canonical: canonicalPath } : undefined,
@@ -79,6 +79,7 @@ async function BooksContent({ params }: { params: SearchParams }) {
       saleStart: params.sale_start && params.sale_start !== "always" ? params.sale_start : undefined,
       saleEnd: params.sale_end && params.sale_end !== "open" ? params.sale_end : undefined,
       saleOpen: params.sale_start === "always" && params.sale_end === "open",
+      kass: params.kass === "true",
       // Otsing leiab ka arhiivis (läbimüüdud) olevad teosed — need kuvatakse
       // tulemustes "Läbimüüdud" märgisega. Tavaloetelu jääb aktiivsete põhjal.
       scope: showArchived ? "archived" : params.q?.trim() ? "all" : "active",
@@ -94,7 +95,7 @@ async function BooksContent({ params }: { params: SearchParams }) {
   // pealkirjaks "Uued raamatud", et see ei näeks välja nagu tavaline kataloog.
   const isNewBooksView = params.sort === "newest"
     && !params.q && !params.category && !params.origin && !params.sale
-    && !params.upcoming && !showArchived
+    && !params.upcoming && !params.kass && !showArchived
     && params.sale_start === undefined && params.sale_end === undefined
     && PERSON_ROLES.every((role) => !params[role]);
 
@@ -115,6 +116,8 @@ async function BooksContent({ params }: { params: SearchParams }) {
   const activeLabel = params.q ? `Otsing: "${params.q}"`
     : showArchived
       ? "Läbimüüdud"
+    : params.kass === "true"
+      ? "Kass"
     : isNewBooksView
       ? "Uued raamatud"
     : (params.sale_start !== undefined && params.sale_end !== undefined)

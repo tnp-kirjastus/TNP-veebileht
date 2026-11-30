@@ -12,6 +12,7 @@ const QUICK_FILTERS = [
   { key: "foreign", param: "origin", value: "foreign" },
   { key: "sale", param: "sale", value: "true" },
   { key: "upcoming", param: "upcoming", value: "true" },
+  { key: "kass", param: "kass", value: "true" },
 ] as const;
 
 const QUICK_LABELS: Record<string, string> = {
@@ -21,6 +22,7 @@ const QUICK_LABELS: Record<string, string> = {
   foreign: "Välismaa autorid",
   sale: "Soodus",
   upcoming: "Ilmumas",
+  kass: "Kass",
 };
 
 const ARCHIVE_FILTER = { key: "archive", param: "archive", value: "true", label: "Arhiiv / läbimüüdud" } as const;
@@ -117,6 +119,7 @@ export function FilterSidebar({ categories, currentParams }: {
       return !currentParams.origin
         && !currentParams.sale
         && !currentParams.upcoming
+        && !currentParams.kass
         && !currentParams.archive
         && !currentParams.archived
         && selectedCategories.length === 0

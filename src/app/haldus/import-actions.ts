@@ -5,28 +5,51 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdminSession } from "@/lib/admin-auth";
 import { sanitizeRichText } from "@/lib/sanitize";
 import { audit } from "@/lib/audit";
-import { getMediaInfo, processImage, uploadCover, generateObjectKey, isValidZipEntryPath, normalizeIsbn, isbn10To13 } from "@/lib/media";
+import { getMediaInfo, processImageSet, uploadCover, generateObjectKey, isValidZipEntryPath, normalizeIsbn, isbn10To13 } from "@/lib/media";
 import { createHash } from "node:crypto";
 import { extractZip } from "@/lib/zip";
 import { createArchiveUploadUrl, downloadArchive, deleteArchive } from "@/lib/import-archive";
 import { slugify } from "@/lib/slugify";
 import { parseFlag, parseReleaseDate } from "@/lib/import-parse";
+import {
+  classifyImportFile,
+  matchAssetEntries,
+  assetObjectKey,
+  assetFileStem,
+  ASSET_CONTENT_TYPES,
+  fileExt,
+  type AssetEntry,
+} from "@/lib/import-files";
 
 const rowSchema = z.record(z.string(), z.any());
+const uploadedFileSchema = z.object({
+  path: z.string().regex(/^[0-9a-f-]{36}\.[a-z0-9]+$/),
+  name: z.string().min(1).max(300),
+});
+
 const importSchema = z.object({
   rows: z.array(rowSchema),
   mode: z.enum(["full", "partial", "stock", "price"]),
   mapping: z.record(z.string(), z.string()),
+  // Legacy: üks ZIP. Uus: files[] — mitu ZIP-i ja/või lahtiseid faile korraga.
   archivePath: z.string().regex(/^[0-9a-f-]{36}\.zip$/).optional(),
+  files: z.array(uploadedFileSchema).max(50).optional(),
 });
 
 /**
- * Brauser palub signeeritud URL-i ja laeb ZIP-i otse Supabase Storage'isse —
- * server action'i payload-piirang ei takista suuri arhiive.
+ * Brauser palub signeeritud URL-i ja laeb faili (ZIP või lahtine pilt/PDF/doc)
+ * otse Supabase Storage'isse — server action'i payload-piirang ei takista.
  */
-export async function requestArchiveUpload(): Promise<{ path: string; token: string }> {
+export async function requestArchiveUpload(ext?: string): Promise<{ path: string; token: string }> {
   await requireAdminSession(["admin"]);
-  return createArchiveUploadUrl();
+  return createArchiveUploadUrl(ext ?? "zip");
+}
+
+/** Nimekirjast eemaldatud (importimata jäänud) faili kustutamine Storage'ist. */
+export async function discardArchive(path: string): Promise<{ ok: boolean }> {
+  await requireAdminSession(["admin"]);
+  await deleteArchive(path);
+  return { ok: true };
 }
 
 type MediaStatus = "new" | "replace" | "unchanged" | "missing" | "ambiguous" | "invalid";
@@ -47,6 +70,8 @@ interface ImportResult {
     validationError: string | null;
     willReplace: boolean;
   };
+  /** Toote ISBN-ga sobitunud lisamaterjalid (PDF/doc/xlsx) failinimed. */
+  assets?: string[];
 }
 
 const COVER_COLUMN_ALIASES = ["cover_file", "cover_url", "Pilt", "Toote Kaanepilt"];
@@ -72,6 +97,7 @@ interface ExistingProduct {
   is_archived: boolean;
   is_upcoming: boolean;
   allow_preorder: boolean;
+  is_cat_pick: boolean;
 }
 
 function findCoverColumn(mapping: Record<string, string>): string | null {
@@ -83,8 +109,8 @@ function findCoverColumn(mapping: Record<string, string>): string | null {
   return null;
 }
 
-async function parseZipEntries(buffer: Buffer): Promise<Map<string, { buffer: Buffer; name: string }>> {
-  const entries = new Map<string, { buffer: Buffer; name: string }>();
+async function parseZipEntries(buffer: Buffer): Promise<Map<string, AssetEntry>> {
+  const entries = new Map<string, AssetEntry>();
 
   if (buffer.length > 200 * 1024 * 1024) {
     throw new Error("ZIP-arhiiv on liiga suur (max 200 MB)");
@@ -92,14 +118,50 @@ async function parseZipEntries(buffer: Buffer): Promise<Map<string, { buffer: Bu
 
   const extracted = extractZip(buffer, 200 * 1024 * 1024);
 
-  const allowedExts = new Set(["jpg", "jpeg", "png", "webp", "avif", "tif", "tiff"]);
   for (const entry of extracted) {
-    const ext = entry.filename.split(".").pop()?.toLowerCase() ?? "";
-    if (!allowedExts.has(ext)) continue;
+    const kind = classifyImportFile(entry.filename);
+    if (!kind) continue;
     if (!isValidZipEntryPath(entry.filename)) continue;
 
-    entries.set(entry.filename.toLowerCase(), { buffer: entry.buffer, name: entry.filename });
+    entries.set(entry.filename.toLowerCase(), { buffer: entry.buffer, name: entry.filename, kind, ambiguous: false });
     if (entries.size > 5000) throw new Error("Liiga palju faile arhiivis (max 5000)");
+  }
+
+  return entries;
+}
+
+/**
+ * Ühendab kõik impordipaketi failid (mitu ZIP-i + lahtised failid) üheks
+ * nimekirjaks, võtmeks failinimi (madaldatud). Sama failinimi mitmest
+ * allikast → sisenemine märgistatakse ambiguous (käsitlus nagu mitme
+ * ISBN-vastega kaanepildil).
+ */
+async function collectPackageEntries(
+  files: Array<{ path: string; name: string }>,
+): Promise<Map<string, AssetEntry>> {
+  const entries = new Map<string, AssetEntry>();
+
+  function addEntry(name: string, buffer: Buffer): void {
+    const kind = classifyImportFile(name);
+    if (!kind) return;
+    const key = name.replace(/\\/g, "/").split("/").pop()!.toLowerCase();
+    const existing = entries.get(key);
+    if (existing) {
+      existing.ambiguous = true;
+      return; // esimene jääb, teine ignoreeritakse
+    }
+    entries.set(key, { buffer, name, kind, ambiguous: false });
+  }
+
+  for (const file of files) {
+    const buffer = await downloadArchive(file.path);
+    if (fileExt(file.name) === "zip") {
+      const zipEntries = await parseZipEntries(buffer);
+      for (const ze of zipEntries.values()) addEntry(ze.name, ze.buffer);
+    } else {
+      addEntry(file.name, buffer);
+    }
+    if (entries.size > 5000) throw new Error("Liiga palju faile paketis (max 5000)");
   }
 
   return entries;
@@ -109,8 +171,8 @@ function matchCoverFromArchive(
   sku: string,
   coverFileColumn: string | null,
   row: Record<string, unknown>,
-  archiveEntries: Map<string, { buffer: Buffer; name: string }>,
-): { entry: { buffer: Buffer; name: string } | null; matchType: "exact" | "isbn" | "none"; ambiguous: boolean } {
+  archiveEntries: Map<string, AssetEntry>,
+): { entry: AssetEntry | null; matchType: "exact" | "isbn" | "none"; ambiguous: boolean } {
   if (archiveEntries.size === 0) return { entry: null, matchType: "none", ambiguous: false };
 
   const isbn = normalizeIsbn(sku);
@@ -120,39 +182,43 @@ function matchCoverFromArchive(
     const coverFileVal = String(row[coverFileColumn] ?? "").trim();
     if (coverFileVal) {
       const normalizedName = coverFileVal.replace(/\\/g, "/").split("/").pop()?.toLowerCase();
-      if (normalizedName && archiveEntries.has(normalizedName)) {
-        return { entry: archiveEntries.get(normalizedName)!, matchType: "exact", ambiguous: false };
+      const hit = normalizedName ? archiveEntries.get(normalizedName) : undefined;
+      if (hit && hit.kind === "image") {
+        return { entry: hit, matchType: "exact", ambiguous: hit.ambiguous };
       }
     }
   }
 
   const extensions = ["jpg", "jpeg", "png", "webp", "avif", "tif", "tiff"];
-  let matchedEntry: { buffer: Buffer; name: string } | null = null;
+  let matchedEntry: AssetEntry | null = null;
   let matchedCount = 0;
 
   for (const ext of extensions) {
     const key = `${isbn}.${ext}`;
-    if (archiveEntries.has(key)) {
+    const hit = archiveEntries.get(key);
+    if (hit && hit.kind === "image") {
       matchedCount++;
-      matchedEntry = archiveEntries.get(key)!;
+      matchedEntry = hit;
     }
     if (isbn13) {
       const key13 = `${isbn13}.${ext}`;
-      if (archiveEntries.has(key13)) {
+      const hit13 = archiveEntries.get(key13);
+      if (hit13 && hit13.kind === "image") {
         matchedCount++;
-        if (!matchedEntry) matchedEntry = archiveEntries.get(key13)!;
+        if (!matchedEntry) matchedEntry = hit13;
       }
     }
   }
 
   if (matchedCount > 1) return { entry: matchedEntry, matchType: "isbn", ambiguous: true };
-  if (matchedEntry) return { entry: matchedEntry, matchType: "isbn", ambiguous: false };
+  if (matchedEntry) return { entry: matchedEntry, matchType: "isbn", ambiguous: matchedEntry.ambiguous };
   return { entry: null, matchType: "none", ambiguous: false };
 }
 
 export async function compareImport(_state: unknown, formData: FormData): Promise<{
   success?: boolean;
   results?: ImportResult[];
+  warnings?: string[];
   error?: string;
 }> {
   await requireAdminSession(["admin"]);
@@ -160,18 +226,23 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   const parsed = importSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Vigane sisend." };
 
-  const { rows, mapping, archivePath } = parsed.data;
+  const { rows, mapping, archivePath, files } = parsed.data;
   const skuField = mapping.sku || "isbn";
   const titleField = mapping.title || "title";
   const priceField = mapping.price || "price";
   const stockField = mapping.stock || "stock";
 
-  let archiveEntries: Map<string, { buffer: Buffer; name: string }> = new Map();
-  if (archivePath) {
+  const packageFiles: Array<{ path: string; name: string }> = [
+    ...(archivePath ? [{ path: archivePath, name: "archive.zip" }] : []),
+    ...(files ?? []),
+  ];
+
+  let archiveEntries: Map<string, AssetEntry> = new Map();
+  if (packageFiles.length > 0) {
     try {
-      archiveEntries = await parseZipEntries(await downloadArchive(archivePath));
+      archiveEntries = await collectPackageEntries(packageFiles);
     } catch (err) {
-      return { error: err instanceof Error ? err.message : "ZIP-arhiivi töötlemine ebaõnnestus" };
+      return { error: err instanceof Error ? err.message : "Impordipaketi töötlemine ebaõnnestus" };
     }
   }
 
@@ -181,7 +252,7 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   const allExisting: ExistingProduct[] = [];
   let eFrom = 0;
   while (true) {
-    const { data } = await db.schema("commerce").from("products").select("id,sku,slug,title_et,price,sale_price,stock,cover_image,binding,pages,release_date,origin,is_archived,is_upcoming,allow_preorder").range(eFrom, eFrom + 999);
+    const { data } = await db.schema("commerce").from("products").select("id,sku,slug,title_et,price,sale_price,stock,cover_image,binding,pages,release_date,origin,is_archived,is_upcoming,allow_preorder,is_cat_pick").range(eFrom, eFrom + 999);
     if (!data || data.length === 0) break;
     allExisting.push(...data as ExistingProduct[]);
     if (data.length < 1000) break;
@@ -262,12 +333,19 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
       mediaStatus = existingProduct ? "unchanged" : "missing";
     }
 
+    // Lisamaterjalid (PDF/doc/xlsx), failinime tüvi = ISBN
+    const rowIsbn = normalizeIsbn(sku);
+    const rowIsbn13 = isbn10To13(rowIsbn);
+    const { matched: matchedAssets } = matchAssetEntries(rowIsbn, rowIsbn13, archiveEntries);
+    const assetNames = matchedAssets.map((a) => (a.ambiguous ? `${a.name} (mitmetähenduslik)` : a.name));
+
     if (!existingProduct) {
       results.push({
         row: i + 1, sku, title,
         status: errors.length > 0 ? "invalid" : "new",
         changes: [], errors,
         media: { ...mediaInfo, status: errors.length > 0 ? "missing" : mediaStatus },
+        assets: assetNames.length ? assetNames : undefined,
       });
       continue;
     }
@@ -277,6 +355,7 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
         row: i + 1, sku, title, status: "conflict",
         changes: [], errors,
         media: { ...mediaInfo, status: mediaStatus },
+        assets: assetNames.length ? assetNames : undefined,
       });
       continue;
     }
@@ -373,6 +452,15 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
       }
     }
 
+    // KASS veerg (x = kassivalikus) → is_cat_pick.
+    const kassFieldC = mapping.is_cat || null;
+    if (kassFieldC && row[kassFieldC] != null) {
+      const newVal = parseFlag(row[kassFieldC]);
+      if (newVal !== Boolean(existingProduct.is_cat_pick)) {
+        changes.push({ field: "is_cat_pick", before: String(Boolean(existingProduct.is_cat_pick)), after: String(newVal) });
+      }
+    }
+
     if (mediaStatus === "replace" || mediaStatus === "new") {
       changes.push({ field: "cover_image", before: existingProduct.cover_image || "", after: mediaInfo.sourceFile || "(uus fail)" });
     }
@@ -383,10 +471,28 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
       status: hasChanges ? "update" : "unchanged",
       changes, errors: [],
       media: { ...mediaInfo, status: hasChanges ? mediaStatus : (mediaStatus === "replace" || mediaStatus === "new" ? mediaStatus : "unchanged") },
+      assets: assetNames.length ? assetNames : undefined,
     });
   }
 
-  return { success: true, results };
+  // Paketis olevad lisamaterjalid, mille tüvi ei vasta ühegi rea ISBN-ile
+  const warnings: string[] = [];
+  const rowStems = new Set<string>();
+  for (const row of rows) {
+    const s = normalizeIsbn(String(row[skuField] ?? "").trim());
+    if (!s) continue;
+    rowStems.add(s);
+    const s13 = isbn10To13(s);
+    if (s13) rowStems.add(s13);
+  }
+  for (const e of archiveEntries.values()) {
+    if (e.kind === "image") continue;
+    if (!rowStems.has(assetFileStem(e.name))) {
+      warnings.push(`Sobitamata fail (ühegi rea ISBN ei vasta): ${e.name}`);
+    }
+  }
+
+  return { success: true, results, warnings: warnings.length ? warnings : undefined };
 }
 
 export async function applyImport(_state: unknown, formData: FormData): Promise<{
@@ -395,25 +501,31 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
   failed?: Array<{ sku: string; title: string; error: string }>;
   error?: string;
   batchId?: string;
+  assetsProcessed?: number;
 }> {
   const session = await requireAdminSession(["admin"]);
   const raw = JSON.parse(formData.get("payload") as string);
   const parsed = importSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Vigane sisend." };
 
-  const { rows, mapping, archivePath } = parsed.data;
+  const { rows, mapping, archivePath, files } = parsed.data;
   const skuField = mapping.sku || "isbn";
   const titleField = mapping.title || "title";
   const priceField = mapping.price || "price";
   const stockField = mapping.stock || "stock";
   const descField = mapping.description || "description";
 
-  let archiveEntries: Map<string, { buffer: Buffer; name: string }> = new Map();
-  if (archivePath) {
+  const packageFiles: Array<{ path: string; name: string }> = [
+    ...(archivePath ? [{ path: archivePath, name: "archive.zip" }] : []),
+    ...(files ?? []),
+  ];
+
+  let archiveEntries: Map<string, AssetEntry> = new Map();
+  if (packageFiles.length > 0) {
     try {
-      archiveEntries = await parseZipEntries(await downloadArchive(archivePath));
+      archiveEntries = await collectPackageEntries(packageFiles);
     } catch (err) {
-      return { error: err instanceof Error ? err.message : "ZIP-arhiivi töötlemine ebaõnnestus" };
+      return { error: err instanceof Error ? err.message : "Impordipaketi töötlemine ebaõnnestus" };
     }
   }
 
@@ -422,6 +534,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     const batchId = crypto.randomUUID();
     let applied = 0;
     let mediaProcessed = 0;
+    let assetsProcessed = 0;
     const failed: Array<{ sku: string; title: string; error: string }> = [];
     const coverChanges: Array<{ sku: string; before: string | null; after: string | null }> = [];
 
@@ -442,6 +555,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     const allowPreorderField = mapping.allow_preorder || mapping.allowPreorder || null;
     const saleStartField = mapping.sale_start || mapping.saleStart || null;
     const saleEndField = mapping.sale_end || mapping.saleEnd || null;
+    const kassField = mapping.is_cat || null;
 
     // Pre-fetch taxonomy lookup maps
     const catLookup = new Map<string, string>();
@@ -529,6 +643,9 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     const stock = parseInt(String(row[stockField] ?? "0"), 10);
     const description = String(row[descField] ?? "").trim();
 
+    // KASS veerg → is_cat_pick; tühi lahter ei muuda olemasolevat märget.
+    const kassVal = kassField && row[kassField] != null ? parseFlag(row[kassField]) : null;
+
     const { entry } = matchCoverFromArchive(sku, coverCol, row, archiveEntries);
     let newCoverKey: string | null = null;
     const beforeCover = existing?.cover_image ?? null;
@@ -536,10 +653,10 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     if (entry) {
       try {
         const productId = existing?.id ?? crypto.randomUUID();
-        const processed = await processImage(entry.buffer);
-        const hash = createHash("sha256").update(processed.buffer).digest("hex");
+        const { full, variants } = await processImageSet(entry.buffer);
+        const hash = createHash("sha256").update(full.buffer).digest("hex");
         const objectKey = generateObjectKey(productId, hash);
-        await uploadCover(processed.buffer, productId, hash);
+        await uploadCover(full.buffer, productId, hash, variants);
         newCoverKey = objectKey;
         mediaProcessed++;
       } catch (err) {
@@ -597,6 +714,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
         if (allowPreorderField && row[allowPreorderField] != null) {
           update.allow_preorder = parseFlag(row[allowPreorderField]);
         }
+        if (kassVal !== null) update.is_cat_pick = kassVal;
 
         // Series
         if (seriesField && row[seriesField] != null) {
@@ -686,6 +804,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
         if (allowPreorderField && row[allowPreorderField] != null) {
           insert.allow_preorder = parseFlag(row[allowPreorderField]);
         }
+        if (kassVal !== null) insert.is_cat_pick = kassVal;
 
         const { data: inserted, error: insErr } = await db.schema("commerce").from("products").insert(insert).select("id,slug").single();
         if (insErr) throw new Error(`DB lisamine ebaõnnestus: ${insErr.message}`);
@@ -749,6 +868,22 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
       }
       if (!existingPp.has(productId)) existingPp.set(productId, ppSet);
 
+      // Lisamaterjalid (PDF/doc/xlsx) → product-assets bucket (ISBN-põhine võti).
+      // Faile seostatakse tootega alles eraldi välja lisamisel (etapp 2) —
+      // siin need lihtsalt talletatakse korrektselt organiseerituna.
+      const applyIsbn = normalizeIsbn(sku);
+      const { matched: applyAssets } = matchAssetEntries(applyIsbn, isbn10To13(applyIsbn), archiveEntries);
+      for (const asset of applyAssets) {
+        if (asset.ambiguous) continue;
+        const key = assetObjectKey(isbn10To13(applyIsbn) ?? applyIsbn, asset.name);
+        const { error: assetErr } = await db.storage.from("product-assets").upload(key, asset.buffer, {
+          contentType: ASSET_CONTENT_TYPES[fileExt(asset.name)] ?? "application/octet-stream",
+          upsert: true,
+        });
+        if (assetErr) throw new Error(`Lisamaterjali üleslaadimine ebaõnnestus: ${assetErr.message}`);
+        assetsProcessed++;
+      }
+
       if (newCoverKey !== beforeCover) {
         coverChanges.push({ sku, before: beforeCover, after: newCoverKey });
       }
@@ -766,14 +901,15 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     }
   }
 
-  // Töödeldud arhiiv kustutatakse (orphan'id ei koguks ruumi)
-  if (archivePath) await deleteArchive(archivePath);
+  // Töödeldud paketifailid kustutatakse (orphan'id ei koguks ruumi)
+  for (const pf of packageFiles) await deleteArchive(pf.path);
 
   await audit(session.user.id, "import.applied", "commerce.product", batchId, {
     after: {
       count: applied,
       failed: failed.length,
       mediaProcessed,
+      assetsProcessed,
       coverChanges: coverChanges.map((c) => ({ sku: c.sku, before: c.before ?? "", after: c.after ?? "" })),
     },
     correlationId: batchId,
@@ -784,5 +920,6 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     applied,
     failed,
     batchId,
+    assetsProcessed,
   };
 }

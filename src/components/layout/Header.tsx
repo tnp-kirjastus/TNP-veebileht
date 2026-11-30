@@ -12,6 +12,7 @@ import { useCartDrawer } from "@/lib/cart-drawer-context";
 import { useAuth } from "@/lib/auth-context";
 import { useProfileDrawer } from "@/lib/profile-drawer-context";
 import { isPublicNavActive, PUBLIC_NAV_ITEMS } from "@/lib/navigation";
+import { CatIcon } from "@/components/CatIcon";
 
 export function Header() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -127,6 +128,10 @@ export function Header() {
                 </Link>
               );
             })}
+            <Link href="/raamatud?kass=true" aria-label="Kass" title="Kass"
+              className="grid place-items-center py-3 text-[#303437] hover:text-accent transition-colors">
+              <CatIcon />
+            </Link>
           </nav>
         </Shell>
       </header>

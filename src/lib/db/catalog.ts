@@ -36,6 +36,7 @@ interface VProductRow {
   is_upcoming: boolean;
   is_archived: boolean;
   allow_preorder: boolean;
+  is_cat_pick: boolean | null;
   cover_image: string | null;
   editions: unknown;
   effective_price: number;
@@ -49,7 +50,7 @@ interface VProductRow {
 }
 
 const CARD_COLUMNS =
-  "id,sku,title_et,title_en,slug,price,sale_price,sale_start,sale_end,stock,binding,pages,release_date,origin,is_upcoming,is_archived,allow_preorder,cover_image,effective_price,is_on_sale,series_name,series_slug,categories,category_ids,author_ids,people";
+  "id,sku,title_et,title_en,slug,price,sale_price,sale_start,sale_end,stock,binding,pages,release_date,origin,is_upcoming,is_archived,allow_preorder,is_cat_pick,cover_image,effective_price,is_on_sale,series_name,series_slug,categories,category_ids,author_ids,people";
 
 function toStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
@@ -97,6 +98,7 @@ export function rowToProduct(r: VProductRow): Product {
     is_upcoming: r.is_upcoming,
     is_archived: r.is_archived,
     allow_preorder: r.allow_preorder,
+    is_cat_pick: Boolean(r.is_cat_pick),
     cover_image: r.cover_image,
     series_name: r.series_name,
     series_slug: r.series_slug,
@@ -310,6 +312,7 @@ export interface CatalogueQuery {
   saleStart?: string; // täpne kampaania-akna vaste
   saleEnd?: string;
   saleOpen?: boolean; // püsivalt soodsad
+  kass?: boolean; // ainult KASS märgisega tooted
   scope?: "active" | "archived" | "all";
   sort?: string;
   page?: number;
@@ -338,6 +341,7 @@ interface SearchRpcRow {
   allow_preorder: boolean | null;
   is_archived: boolean;
   stock: number;
+  is_cat_pick: boolean | null;
   is_on_sale: boolean;
   release_date: string | null;
   origin: string;
@@ -366,6 +370,7 @@ function searchRowToProduct(r: SearchRpcRow): Product {
     // Migratsioonist 039 — kuni see on rakendamata, jääb väärtus false'ks
     // (ilmuvad tooted kuvatakse siis loeteludes ilma hinnata).
     allow_preorder: r.allow_preorder ?? false,
+    is_cat_pick: Boolean(r.is_cat_pick),
     cover_image: r.cover_image,
     series_name: null,
     series_slug: null,
@@ -386,6 +391,7 @@ export async function searchCatalogue(query: CatalogueQuery): Promise<CatalogueR
     sale_start: query.saleStart ?? null,
     sale_end: query.saleEnd ?? null,
     sale_open: query.saleOpen ?? false,
+    kass_only: query.kass ?? false,
     scope: query.scope ?? "active",
     sort_by: query.sort ?? "newest",
     page_num: query.page ?? 1,
