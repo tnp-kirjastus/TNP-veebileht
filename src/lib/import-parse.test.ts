@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseFlag, parseEtDate, parseReleaseDate } from "@/lib/import-parse";
+import { parseFlag, parseEtDate, parseReleaseDate, parseTagList } from "@/lib/import-parse";
 
 describe("parseFlag — tõeväärtuse veerud (Ilmumas, Ettetellimus, Arhiiv)", () => {
   it('"x" tähendab jah (ka suurtähena ja tühikutega)', () => {
@@ -63,5 +63,30 @@ describe("parseReleaseDate — |-eraldatud trükiloend", () => {
 
   it("kui ükski osa pole parsitav, tagastab null (midagi ei kirjutata)", () => {
     expect(parseReleaseDate("tundmatu|vale")).toBeNull();
+  });
+});
+
+describe("parseTagList — SILDID veerg", () => {
+  it("üks silt", () => {
+    expect(parseTagList("SOODUS")).toEqual(["SOODUS"]);
+  });
+
+  it("mitu silti | või ; eraldajaga", () => {
+    expect(parseTagList("SOODUS|JÕULULUGEMIST")).toEqual(["SOODUS", "JÕULULUGEMIST"]);
+    expect(parseTagList("LEIUNURK; SOODUS")).toEqual(["LEIUNURK", "SOODUS"]);
+  });
+
+  it("koma ei ole eraldaja (võib esineda kampaania nimes)", () => {
+    expect(parseTagList("SOODUS, LEIUNURK")).toEqual(["SOODUS, LEIUNURK"]);
+  });
+
+  it("eemaldab tühikud ja duplikaadid", () => {
+    expect(parseTagList(" SOODUS | soodus | SOODUS ")).toEqual(["SOODUS", "soodus"]);
+  });
+
+  it("tühi väärtus → tühi loend", () => {
+    expect(parseTagList("")).toEqual([]);
+    expect(parseTagList(null)).toEqual([]);
+    expect(parseTagList(undefined)).toEqual([]);
   });
 });

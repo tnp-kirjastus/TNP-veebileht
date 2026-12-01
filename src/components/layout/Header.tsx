@@ -12,7 +12,9 @@ import { useCartDrawer } from "@/lib/cart-drawer-context";
 import { useAuth } from "@/lib/auth-context";
 import { useProfileDrawer } from "@/lib/profile-drawer-context";
 import { isPublicNavActive, PUBLIC_NAV_ITEMS } from "@/lib/navigation";
-import { CatIcon } from "@/components/CatIcon";
+import { NavCatIcon } from "@/components/NavCatIcon";
+import { CAT_ASPECT } from "@/components/CatIcon";
+import { useNavIcon } from "@/lib/nav-icon-context";
 
 export function Header() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -21,6 +23,7 @@ export function Header() {
   const { open: openCart } = useCartDrawer();
   const { user, loading } = useAuth();
   const { open: openProfile } = useProfileDrawer();
+  const { height: navIconHeight } = useNavIcon();
   const router = useRouter();
   const pathname = usePathname();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -128,9 +131,14 @@ export function Header() {
                 </Link>
               );
             })}
+            {/* Kass katab menüü rida, aga tema laius jääb rea sees alles:
+                teised menüüpunktid ei tohi paigutuse tõttu nihkuda. */}
             <Link href="/raamatud?kass=true" aria-label="Kass" title="Kass"
-              className="grid place-items-center py-3 text-[#303437] hover:text-accent transition-colors">
-              <CatIcon />
+              style={{ width: Math.round(navIconHeight * CAT_ASPECT) }}
+              className="relative shrink-0 grid place-items-center text-[#303437] hover:text-accent transition-colors">
+              <span className="absolute inset-0 grid place-items-center">
+                <NavCatIcon />
+              </span>
             </Link>
           </nav>
         </Shell>

@@ -4,6 +4,15 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
+## Project state and change tracking
+
+Every session starts fresh. Before starting work, read `BACKLOG.md` (task index
+and status) and the newest entries of `MUUDATUSED.md` (what changed recently and
+which files were touched). Both are generated automatically by
+`scripts/push-log.mjs` from git history (pre-push hook, installed via npm
+`prepare`) — never edit them by hand. Task details live in `tasks/<nr>-<teema>.md`;
+the `Staatus: ...` line inside each task file feeds the backlog status column.
+
 ## Windows TLS / Node.js
 
 Node.js uses its own CA store and may not trust the Supabase certificate on Windows.
@@ -36,8 +45,18 @@ reintroduce one. Rules that keep the system coherent:
   Regenerate after every migration.
 - Migrations in `supabase/migrations/` are applied manually via the Supabase SQL
   editor (the app keys have no DDL access). Keep them numbered and forward-only.
-- Import ZIP archives upload browser→Storage directly via signed URLs
+- Import packages upload browser→Storage directly via signed URLs
   (`src/lib/import-archive.ts`), never through server action payloads.
+  A package may contain MULTIPLE ZIPs and/or loose files (images, PDF,
+  doc/docx, xlsx); files merge by lowercased basename (cross-source
+  duplicates = ambiguous). Images → covers; PDF/doc/xlsx → private
+  `product-assets` bucket keyed `<ISBN>/<filename>` (no public surface yet).
+- Cover processing (`src/lib/media.ts`) is self-hosted sharp — never the
+  paid Supabase image transformations. Every cover upload generates
+  responsive siblings `<hash>_w400.webp`/`_w800.webp`; storefront emits
+  srcset via `getCoverSrcSet` (only for `products/…` keys — legacy plain
+  `<isbn>.webp` covers are served statically from `public/covers/`).
+  One-off backfill for old hash-style covers: `npm run covers:variants`.
 - Archived (`is_archived = true`) products are PUBLIC: their detail pages must
   open (no 404), text search uses `scope: "all"`, and series pages list them
   with a "Läbimüüdud" badge. The publisher's editors use the site as a

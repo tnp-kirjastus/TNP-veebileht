@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useCart } from "@/lib/cart-context";
 import { useCartDrawer } from "@/lib/cart-drawer-context";
-import { getCoverUrlClient } from "@/lib/media-url";
+import { getCoverUrlClient, getCoverSrcSet } from "@/lib/media-url";
 
 export interface ProductCardData {
   slug: string;
@@ -86,7 +86,14 @@ export function ProductCard({
           hover:-translate-y-1 transition-all duration-[350ms] cursor-pointer group/card`}
         >
           {coverImage ? (
-            <img src={getCoverUrlClient(coverImage) ?? ""} alt={title} className="block w-full h-auto" loading="lazy" />
+            <img
+              src={getCoverUrlClient(coverImage) ?? ""}
+              srcSet={getCoverSrcSet(coverImage) ?? undefined}
+              sizes="(max-width: 760px) 40vw, 220px"
+              alt={title}
+              className="block w-full h-auto"
+              loading="lazy"
+            />
           ) : (
             <div className="aspect-[3/4] bg-soft flex items-center justify-center text-muted text-sm p-3 text-center">{title}</div>
           )}

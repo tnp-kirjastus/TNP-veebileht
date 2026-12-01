@@ -39,7 +39,7 @@ export default async function SeriesDetailPage({ params }: { params: Promise<{ s
   return (
     <LayoutSidebar sidebar={<div className="p-5 text-muted text-sm">Filtrid</div>}>
       <Breadcrumbs crumbs={[{ label: "Esileht", href: "/" }, { label: "Sarjad", href: "/sarjad" }, { label: series.name }]} />
-      <section className="py-[48px] border-b border-line"><h1 className="font-heading text-[clamp(42px,7vw,78px)] leading-none">{series.name}</h1><p className="max-w-[620px] mt-4 text-muted">{products.length} raamatut{archivedCount > 0 ? ` (sh ${archivedCount} läbimüüdud)` : ""}</p></section>
+      <section className="py-[48px] border-b border-line"><h1 className="font-heading text-[clamp(42px,7vw,78px)] leading-none">{series.name}</h1>{series.description && <p className="max-w-[720px] mt-4 text-muted whitespace-pre-line">{series.description}</p>}<p className="max-w-[620px] mt-4 text-muted">{products.length} raamatut{archivedCount > 0 ? ` (sh ${archivedCount} läbimüüdud)` : ""}</p></section>
       <div className="mt-8 mb-[22px]"><p className="text-muted">{products.length} raamatut{archivedCount > 0 ? ` (sh ${archivedCount} läbimüüdud)` : ""}</p></div>
       <ProductGrid products={products.map(map)} columns={4} />
     </LayoutSidebar>

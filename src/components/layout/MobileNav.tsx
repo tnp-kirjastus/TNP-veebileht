@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { isPublicNavActive, PUBLIC_NAV_ITEMS } from "@/lib/navigation";
 import { usePathname } from "next/navigation";
-import { CatIcon } from "@/components/CatIcon";
+import { NavCatIcon } from "@/components/NavCatIcon";
 
 export function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
   const pathname = usePathname();
@@ -25,7 +25,7 @@ export function MobileNav({ open, onClose }: { open: boolean; onClose: () => voi
               className={`py-3 border-b border-line ${active ? "text-accent" : ""}`}>{item.label}</Link>
           )})}
           <Link href="/raamatud?kass=true" onClick={onClose}
-            className="py-3 border-b border-line flex items-center gap-2">Kass <CatIcon size={20} /></Link>
+            className="py-3 border-b border-line flex items-center gap-2">Kass <NavCatIcon /></Link>
         </nav>
       </aside>
     </>

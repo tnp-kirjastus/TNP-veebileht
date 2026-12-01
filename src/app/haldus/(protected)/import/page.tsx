@@ -28,6 +28,52 @@ interface ImportRow {
 
 type ImportMode = "full" | "partial" | "stock" | "price";
 
+// Veerunimede automaatne vastendamine: võrdlus on väiketähtedega ja
+// tühikute/kriipsude suhtes leebe, et "Soodustuse algus", "SILDID" jne
+// leiaksid ise õige välja ka siis, kui Exceli päis erineb vaikeväärtusest.
+const MAPPING_ALIASES: Record<string, string[]> = {
+  sku: ["isbn", "sku"],
+  title: ["title", "pealkiri"],
+  price: ["price", "hind"],
+  sale_price: ["soodushind"],
+  stock: ["stock", "laoseis"],
+  description: ["content", "description", "kirjeldus"],
+  binding: ["toote köide", "kode"],
+  pages: ["toote lk", "lehekülgi"],
+  release_date: ["toote ilmumiskuupäev", "ilmumiskuupäev"],
+  origin: ["eesti/välismaa", "päritolu"],
+  is_archived: ["arhiiv"],
+  is_upcoming: ["ilmumas"],
+  allow_preorder: ["ettetellimus"],
+  is_cat: ["kass"],
+  categories: ["tootekategooriad", "kategooriad"],
+  series: ["toote sari", "sari"],
+  authors: ["toote autor", "autorid"],
+  translators: ["toote tõlk", "tõlkijad"],
+  illustrators: ["toote illustreerija", "illustraatorid"],
+  designers: ["toote kujundaja", "toote disainer", "kujundajad"],
+  editors: ["toote toimetaja", "toimetajad"],
+  sale_start: ["soodustuse algus", "sooduse algus"],
+  sale_end: ["soodustuse lõpp", "sooduse lõpp"],
+  tags: ["sildid", "kampaaniad", "tag"],
+};
+
+function autoMapHeaders(headers: string[]): Record<string, string> {
+  const normalize = (value: string) => value.trim().toLowerCase();
+  const byNormalized = new Map(headers.map((h) => [normalize(h), h]));
+  const mapping: Record<string, string> = {};
+  for (const [key, aliases] of Object.entries(MAPPING_ALIASES)) {
+    for (const alias of aliases) {
+      const header = byNormalized.get(normalize(alias));
+      if (header) {
+        mapping[key] = header;
+        break;
+      }
+    }
+  }
+  return mapping;
+}
+
 function mediaStatusLabel(s: ImportRow["media"]): string {
   if (!s) return "";
   switch (s.status) {
@@ -87,6 +133,7 @@ export default function ImportPage() {
         return obj;
       });
       setHeaders(hdrs);
+      setMapping(autoMapHeaders(hdrs));
       setFileData(rows);
     } else {
       const XLSX = await import("xlsx");
@@ -95,7 +142,9 @@ export default function ImportPage() {
       const sheetName = wb.SheetNames[0];
       const sheet = wb.Sheets[sheetName];
       const json = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: "" });
-      setHeaders(Object.keys(json[0] ?? {}));
+      const hdrs = Object.keys(json[0] ?? {});
+      setHeaders(hdrs);
+      setMapping(autoMapHeaders(hdrs));
       setFileData(json);
     }
   }
@@ -296,6 +345,8 @@ export default function ImportPage() {
                   { key: "title", label: "Pealkiri" },
                   { key: "price", label: "Hind" },
                   { key: "sale_price", label: "Soodushind" },
+                  { key: "sale_start", label: "Soodustuse algus" },
+                  { key: "sale_end", label: "Soodustuse lõpp" },
                   { key: "stock", label: "Laoseis" },
                 ] as const).map(({ key, label }) => (
                   <label key={key} className="grid gap-1 text-xs font-bold">
@@ -337,6 +388,7 @@ export default function ImportPage() {
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mb-4">
                 {([
                   { key: "categories", label: "Kategooriad (| eraldaja)" },
+                  { key: "tags", label: "Sildid / kampaaniad (| või ; eraldaja)" },
                   { key: "series", label: "Sari" },
                   { key: "authors", label: "Autorid (| eraldaja)" },
                   { key: "translators", label: "Tõlkijad (| eraldaja)" },

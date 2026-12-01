@@ -32,6 +32,12 @@ const nextConfig: NextConfig = {
     ];
   },
   compress: true,
+  experimental: {
+    // Kataloogi-Excel (2935 rida ≈ 4,7 MB JSON-payloadina) ei mahu vaikimisi 1 MB piiri sisse.
+    serverActions: {
+      bodySizeLimit: "8mb",
+    },
+  },
 };
 
 export default nextConfig;

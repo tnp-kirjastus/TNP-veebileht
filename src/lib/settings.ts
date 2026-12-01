@@ -24,6 +24,15 @@ interface EmailStatusTemplate {
   bodyHtml: string;
 }
 
+export interface ThemeSettings {
+  accentColor: string;
+  accentColorDark: string;
+  /** Menüü kassi-ikooni URL (Supabase Storage); tühi = vaikimisi /kass.svg */
+  navIconUrl: string;
+  /** Menüü ikooni kõrgus pikslites. */
+  navIconHeight: number;
+}
+
 interface StoreSettings {
   shipping: { rates: ShippingRate[]; api: ShippingApi };
   email: {
@@ -37,7 +46,7 @@ interface StoreSettings {
   vat: { percent: number };
   company: { name: string; email: string; phone: string; address: string; regCode: string };
   social: { facebook: string; instagram: string };
-  theme: { accentColor: string; accentColorDark: string };
+  theme: ThemeSettings;
 }
 
 const DEFAULT_STATUS_TEMPLATES: Record<string, EmailStatusTemplate> = {
@@ -129,7 +138,12 @@ export const SETTINGS_DEFAULTS: StoreSettings = {
   vat: { percent: 9 },
   company: { name: "Kirjastus Tänapäev", email: "tellimused@tnp.ee", phone: "", address: "", regCode: "" },
   social: { facebook: "", instagram: "" },
-  theme: { accentColor: "#4a1aa1", accentColorDark: "#31106c" },
+  theme: {
+    accentColor: "#4a1aa1",
+    accentColorDark: "#31106c",
+    navIconUrl: "",
+    navIconHeight: 60,
+  },
 };
 
 export async function getStoreSettings(): Promise<StoreSettings> {
@@ -137,8 +151,10 @@ export async function getStoreSettings(): Promise<StoreSettings> {
   // Päring on väike (üks rida), seega koormus on tühine.
   try {
     const db = createAdminClient();
+    // select("*") — theme veerg võib vanemas andmebaasis puududa; puuduva
+    // veeru korral ei tohi kogu seadete lugemine ebaõnnestuda.
     const { data, error } = await db.schema("content").from("settings")
-      .select("shipping, email, vat, company, social")
+      .select("*")
       .eq("key", "store")
       .maybeSingle();
 
@@ -147,12 +163,14 @@ export async function getStoreSettings(): Promise<StoreSettings> {
       return SETTINGS_DEFAULTS;
     }
 
-    const shippingRaw = (data.shipping as Record<string, unknown> | null);
+    const row = data as unknown as Record<string, unknown>;
+    const shippingRaw = (row.shipping as Record<string, unknown> | null);
     const shippingRates = (shippingRaw?.rates as ShippingRate[] | null) ?? SETTINGS_DEFAULTS.shipping.rates;
     const shippingApiRaw = (shippingRaw?.api as Record<string, unknown> | null);
 
-    const emailRaw = (data.email as Record<string, unknown> | null);
+    const emailRaw = (row.email as Record<string, unknown> | null);
     const statusTemplatesRaw = (emailRaw?.statusTemplates as Record<string, EmailStatusTemplate> | null);
+    const themeRaw = (row.theme as Record<string, unknown> | null) ?? {};
 
     return {
       shipping: {
@@ -172,19 +190,26 @@ export async function getStoreSettings(): Promise<StoreSettings> {
         notifications: (emailRaw?.notifications as Record<string, boolean> | null) ?? SETTINGS_DEFAULTS.email.notifications,
         statusTemplates: statusTemplatesRaw ?? SETTINGS_DEFAULTS.email.statusTemplates,
       },
-      vat: { percent: (data.vat as Record<string, unknown> | null)?.percent as number ?? SETTINGS_DEFAULTS.vat.percent },
+      vat: { percent: (row.vat as Record<string, unknown> | null)?.percent as number ?? SETTINGS_DEFAULTS.vat.percent },
       company: {
-        name: ((data.company as Record<string, unknown> | null)?.name as string) || SETTINGS_DEFAULTS.company.name,
-        email: ((data.company as Record<string, unknown> | null)?.email as string) || SETTINGS_DEFAULTS.company.email,
-        phone: ((data.company as Record<string, unknown> | null)?.phone as string) || SETTINGS_DEFAULTS.company.phone,
-        address: ((data.company as Record<string, unknown> | null)?.address as string) || SETTINGS_DEFAULTS.company.address,
-        regCode: ((data.company as Record<string, unknown> | null)?.regCode as string) || SETTINGS_DEFAULTS.company.regCode,
+        name: ((row.company as Record<string, unknown> | null)?.name as string) || SETTINGS_DEFAULTS.company.name,
+        email: ((row.company as Record<string, unknown> | null)?.email as string) || SETTINGS_DEFAULTS.company.email,
+        phone: ((row.company as Record<string, unknown> | null)?.phone as string) || SETTINGS_DEFAULTS.company.phone,
+        address: ((row.company as Record<string, unknown> | null)?.address as string) || SETTINGS_DEFAULTS.company.address,
+        regCode: ((row.company as Record<string, unknown> | null)?.regCode as string) || SETTINGS_DEFAULTS.company.regCode,
       },
       social: {
-        facebook: ((data.social as Record<string, unknown> | null)?.facebook as string) || SETTINGS_DEFAULTS.social.facebook,
-        instagram: ((data.social as Record<string, unknown> | null)?.instagram as string) || SETTINGS_DEFAULTS.social.instagram,
+        facebook: ((row.social as Record<string, unknown> | null)?.facebook as string) || SETTINGS_DEFAULTS.social.facebook,
+        instagram: ((row.social as Record<string, unknown> | null)?.instagram as string) || SETTINGS_DEFAULTS.social.instagram,
       },
-      theme: SETTINGS_DEFAULTS.theme,
+      theme: {
+        accentColor: (themeRaw.accentColor as string) || SETTINGS_DEFAULTS.theme.accentColor,
+        accentColorDark: (themeRaw.accentColorDark as string) || SETTINGS_DEFAULTS.theme.accentColorDark,
+        navIconUrl: (themeRaw.navIconUrl as string) || "",
+        navIconHeight: Number(themeRaw.navIconHeight) > 0
+          ? Number(themeRaw.navIconHeight)
+          : SETTINGS_DEFAULTS.theme.navIconHeight,
+      },
     };
   } catch (err) {
     console.warn("getStoreSettings: error, falling back to defaults", err);

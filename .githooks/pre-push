@@ -1,0 +1,4 @@
+#!/bin/sh
+# Automaatne muudatuste logi (MUUDATUSED.md + BACKLOG.md) enne pushi.
+# Logi viga ei tohi pushi blokeerida.
+node scripts/push-log.mjs || true

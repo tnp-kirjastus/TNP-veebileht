@@ -99,8 +99,8 @@ export type Database = {
       created_at: string | null;
       updated_at: string | null;
       allow_preorder: boolean;
-      is_cat_pick: boolean;
       editions: Json | null;
+      is_cat_pick: boolean;
       };
       Insert: {
       id?: string;
@@ -128,8 +128,8 @@ export type Database = {
       created_at?: string | null;
       updated_at?: string | null;
       allow_preorder?: boolean;
-      is_cat_pick?: boolean;
       editions?: Json | null;
+      is_cat_pick?: boolean;
       };
       Update: {
       id?: string;
@@ -157,8 +157,8 @@ export type Database = {
       created_at?: string | null;
       updated_at?: string | null;
       allow_preorder?: boolean;
-      is_cat_pick?: boolean;
       editions?: Json | null;
+      is_cat_pick?: boolean;
       };
       Relationships: [];
     };
@@ -667,7 +667,6 @@ export type Database = {
       is_archived: boolean | null;
       is_featured: boolean | null;
       allow_preorder: boolean | null;
-      is_cat_pick: boolean | null;
       cover_image: string | null;
       editions: Json | null;
       created_at: string | null;
@@ -680,6 +679,7 @@ export type Database = {
       category_ids: string[] | null;
       author_ids: string[] | null;
       people: Json | null;
+      is_cat_pick: boolean | null;
       };
       Insert: {
       id?: string | null;
@@ -702,7 +702,6 @@ export type Database = {
       is_archived?: boolean | null;
       is_featured?: boolean | null;
       allow_preorder?: boolean | null;
-      is_cat_pick?: boolean | null;
       cover_image?: string | null;
       editions?: Json | null;
       created_at?: string | null;
@@ -715,6 +714,7 @@ export type Database = {
       category_ids?: string[] | null;
       author_ids?: string[] | null;
       people?: Json | null;
+      is_cat_pick?: boolean | null;
       };
       Update: {
       id?: string | null;
@@ -737,7 +737,6 @@ export type Database = {
       is_archived?: boolean | null;
       is_featured?: boolean | null;
       allow_preorder?: boolean | null;
-      is_cat_pick?: boolean | null;
       cover_image?: string | null;
       editions?: Json | null;
       created_at?: string | null;
@@ -750,6 +749,7 @@ export type Database = {
       category_ids?: string[] | null;
       author_ids?: string[] | null;
       people?: Json | null;
+      is_cat_pick?: boolean | null;
       };
       Relationships: [];
     };
@@ -768,6 +768,7 @@ export type Database = {
     search_products: {
       Args: {
       category_slugs: string[];
+      kass_only: boolean;
       origin_filter: string;
       page_num: number;
       page_size: number;
@@ -1078,6 +1079,7 @@ export type Database = {
       company: Json | null;
       social: Json | null;
       updated_at: string | null;
+      theme: Json | null;
       };
       Insert: {
       key?: string;
@@ -1087,6 +1089,7 @@ export type Database = {
       company?: Json | null;
       social?: Json | null;
       updated_at?: string | null;
+      theme?: Json | null;
       };
       Update: {
       key?: string;
@@ -1096,6 +1099,7 @@ export type Database = {
       company?: Json | null;
       social?: Json | null;
       updated_at?: string | null;
+      theme?: Json | null;
       };
       Relationships: [];
     };

@@ -36,6 +36,7 @@ export interface Category {
 export interface Series {
   name: string;
   slug: string;
+  description?: string | null;
 }
 
 export interface Person {

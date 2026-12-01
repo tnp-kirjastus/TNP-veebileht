@@ -65,6 +65,9 @@ const socialSchema = z.object({
 const themeSchema = z.object({
   accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   accentColorDark: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  // Menüü kassi-ikoon (SVG või läbipaistev PNG) ja selle kuvamiskõrgus.
+  navIconUrl: z.string().default(""),
+  navIconHeight: z.number().min(8).max(160).default(60),
 });
 
 const settingsSchema = z.object({
@@ -114,12 +117,65 @@ const DEFAULT_STATUS_TEMPLATES: Record<string, { subject: string; heading: strin
   preorder: { subject: "Ettetellimus {{orderNumber}} vastu võetud", heading: "Ettetellimus vastu võetud", bodyHtml: "<p>Tere{{#customerName}}, <strong>{{customerName}}</strong>{{/customerName}}! Teie ettetellimus <strong>#{{orderNumber}}</strong> on vastu võetud. Anname teada, kui raamatud on saadaval.</p>" },
 };
 
+const FALLBACK_THEME = {
+  accentColor: "#4a1aa1",
+  accentColorDark: "#31106c",
+  navIconUrl: "",
+  navIconHeight: 60,
+};
+
+function resolveTheme(raw: unknown) {
+  const theme = (raw as Record<string, unknown> | null) ?? {};
+  return {
+    accentColor: (theme.accentColor as string) || FALLBACK_THEME.accentColor,
+    accentColorDark: (theme.accentColorDark as string) || FALLBACK_THEME.accentColorDark,
+    navIconUrl: (theme.navIconUrl as string) || "",
+    navIconHeight: Number(theme.navIconHeight) > 0 ? Number(theme.navIconHeight) : FALLBACK_THEME.navIconHeight,
+  };
+}
+
+const NAV_ICON_MAX_BYTES = 512 * 1024;
+const COVERS_PUBLIC_MARKER = "/storage/v1/object/public/covers/";
+
+/** Laadib menüü ikooni avalikku covers-bucketisse ja tagastab selle URL-i. */
+async function uploadNavIcon(
+  db: ReturnType<typeof createAdminClient>,
+  file: File,
+): Promise<{ url: string } | { error: string }> {
+  if (file.size > NAV_ICON_MAX_BYTES) return { error: "Ikoon on liiga suur (max 512 KB)." };
+
+  const name = file.name.toLowerCase();
+  const isSvg = file.type === "image/svg+xml" || name.endsWith(".svg");
+  const isPng = file.type === "image/png" || name.endsWith(".png");
+  if (!isSvg && !isPng) return { error: "Ikoon peab olema SVG või PNG." };
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  if (isSvg) {
+    if (!/<svg[\s>]/i.test(buffer.toString("utf8"))) {
+      return { error: "SVG-fail ei sisalda <svg> elementi." };
+    }
+  } else if (![0x89, 0x50, 0x4e, 0x47].every((b, i) => buffer[i] === b)) {
+    return { error: "PNG-fail on vigane." };
+  }
+
+  const ext = isSvg ? "svg" : "png";
+  const key = `brand/nav-icon-${Date.now()}.${ext}`;
+  const { error } = await db.storage.from("covers").upload(key, buffer, {
+    contentType: isSvg ? "image/svg+xml" : "image/png",
+    upsert: false,
+  });
+  if (error) return { error: `Ikooni üleslaadimine ebaõnnestus: ${error.message}` };
+
+  const { data } = db.storage.from("covers").getPublicUrl(key);
+  return { url: data.publicUrl };
+}
+
 export async function getStoreSettingsAdmin(): Promise<StoreSettings> {
   await requireAdminSession(["editor", "admin"]);
 
   const db = createAdminClient();
   const { data, error } = await db.schema("content").from("settings")
-    .select("shipping, email, vat, company, social")
+    .select("*")
     .eq("key", "store")
     .maybeSingle();
 
@@ -138,14 +194,15 @@ export async function getStoreSettingsAdmin(): Promise<StoreSettings> {
       vat: { percent: 9 },
       company: { name: "", email: "", phone: "", address: "", regCode: "" },
       social: { facebook: "", instagram: "" },
-      theme: { accentColor: "#4a1aa1", accentColorDark: "#31106c" },
+      theme: FALLBACK_THEME,
     };
   }
 
-  const emailRaw = (data.email as Record<string, unknown> | null) ?? {};
+  const row = data as unknown as Record<string, unknown>;
+  const emailRaw = (row.email as Record<string, unknown> | null) ?? {};
 
   return {
-    shipping: resolveShipping(data.shipping),
+    shipping: resolveShipping(row.shipping),
     email: {
       fromAddress: (emailRaw.fromAddress as string) || "",
       orderSubject: (emailRaw.orderSubject as string) || "",
@@ -154,14 +211,17 @@ export async function getStoreSettingsAdmin(): Promise<StoreSettings> {
       notifications: (emailRaw.notifications as Record<string, boolean>) ?? {},
       statusTemplates: (emailRaw.statusTemplates as Record<string, { subject: string; heading: string; bodyHtml: string }>) ?? DEFAULT_STATUS_TEMPLATES,
     },
-    vat: (data.vat ?? { percent: 9 }) as StoreSettings["vat"],
-    company: (data.company ?? { name: "", email: "", phone: "", address: "", regCode: "" }) as StoreSettings["company"],
-    social: (data.social ?? { facebook: "", instagram: "" }) as StoreSettings["social"],
-    theme: { accentColor: "#4a1aa1", accentColorDark: "#31106c" },
+    vat: (row.vat ?? { percent: 9 }) as StoreSettings["vat"],
+    company: (row.company ?? { name: "", email: "", phone: "", address: "", regCode: "" }) as StoreSettings["company"],
+    social: (row.social ?? { facebook: "", instagram: "" }) as StoreSettings["social"],
+    theme: resolveTheme(row.theme),
   };
 }
 
-export async function saveStoreSettings(_state: { error?: string; success?: boolean } | undefined, formData: FormData) {
+export async function saveStoreSettings(
+  _state: { error?: string; success?: boolean; navIconUrl?: string } | undefined,
+  formData: FormData,
+) {
   await requireAdminSession(["admin"]);
 
   const raw = formData.get("settings");
@@ -183,6 +243,21 @@ export async function saveStoreSettings(_state: { error?: string; success?: bool
 
   const db = createAdminClient();
 
+  // Menüü ikoon: fail laetakse avalikku covers-bucketisse, URL salvestatakse
+  // theme JSON-i. Vana ikooni eemaldame alles pärast õnnestunud salvestust.
+  let uploadedNavIconUrl: string | null = null;
+  const navIconFile = formData.get("navIconFile");
+  if (navIconFile instanceof File && navIconFile.size > 0) {
+    const uploaded = await uploadNavIcon(db, navIconFile);
+    if ("error" in uploaded) return { error: uploaded.error };
+    uploadedNavIconUrl = uploaded.url;
+  }
+
+  const theme = {
+    ...parsed.data.theme,
+    ...(uploadedNavIconUrl ? { navIconUrl: uploadedNavIconUrl } : {}),
+  };
+
   const payload = {
     key: "store",
     shipping: parsed.data.shipping as unknown as Record<string, unknown>,
@@ -190,18 +265,20 @@ export async function saveStoreSettings(_state: { error?: string; success?: bool
     vat: parsed.data.vat as unknown as Record<string, unknown>,
     company: parsed.data.company as unknown as Record<string, unknown>,
     social: parsed.data.social as unknown as Record<string, unknown>,
-    theme: parsed.data.theme as unknown as Record<string, unknown>,
+    theme: theme as unknown as Record<string, unknown>,
     updated_at: new Date().toISOString(),
   };
 
   let { error } = await db.schema("content").from("settings")
     .upsert(payload, { onConflict: "key" });
 
+  let themeDropped = false;
   if (error && error.message?.includes("theme")) {
     const { theme: _t, ...rest } = payload;
     const retry = await db.schema("content").from("settings")
       .upsert(rest, { onConflict: "key" });
     error = retry.error;
+    themeDropped = true;
   }
 
   if (error) {
@@ -209,5 +286,17 @@ export async function saveStoreSettings(_state: { error?: string; success?: bool
     return { error: `Salvestamine ebaõnnestus: ${error.message || error.code || "tundmatu viga"}` };
   }
 
-  return { success: true };
+  if (themeDropped && uploadedNavIconUrl) {
+    const key = uploadedNavIconUrl.split(COVERS_PUBLIC_MARKER)[1];
+    if (key) await db.storage.from("covers").remove([key]);
+    return { error: "Ikooni ei saanud salvestada: content.settings.theme veerg puudub (rakenda migratsioon 042)." };
+  }
+
+  // Vana ikooni kustutamine (ainult meie enda covers-bucketist).
+  if (uploadedNavIconUrl && parsed.data.theme.navIconUrl.includes(COVERS_PUBLIC_MARKER)) {
+    const oldKey = parsed.data.theme.navIconUrl.split(COVERS_PUBLIC_MARKER)[1];
+    if (oldKey) await db.storage.from("covers").remove([oldKey]);
+  }
+
+  return { success: true, navIconUrl: uploadedNavIconUrl ?? parsed.data.theme.navIconUrl };
 }

@@ -13,7 +13,7 @@ import { isOnSale, formatEuro, formatDate, formatEditions } from "@/lib/product-
 import type { Product } from "@/lib/data-types";
 import { plainText, sanitizeRichText } from "@/lib/sanitize";
 import { siteUrl } from "@/lib/env";
-import { getCoverUrl } from "@/lib/media-url";
+import { getCoverUrl, getCoverSrcSet } from "@/lib/media-url";
 import { getStoreSettings } from "@/lib/settings";
 
 function coverAbsoluteUrl(coverImage: string | null): string | null {
@@ -132,7 +132,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
           <span className="absolute top-[12px] left-[12px] bg-accent text-white font-heading text-base font-bold px-[10px] py-1 rounded-md z-[1]">-{salePercent}%</span>
         )}
         <div className="grid place-items-center bg-soft px-10 py-[60px] max-[900px]:py-8 max-[600px]:px-6 max-[600px]:py-[30px]">
-          {product.cover_image ? <img src={getCoverUrl(product.cover_image) ?? ""} alt={product.title_et} className="max-h-[800px] w-auto max-w-[90%] filter drop-shadow-[_-18px_24px_28px_rgba(36,26,16,0.28)] max-[900px]:max-h-[600px] max-[600px]:max-h-[450px]" loading="eager" /> : <div className="aspect-[3/4] w-[75%] bg-muted/10 flex items-center justify-center text-muted text-center p-4">{product.title_et}</div>}
+          {product.cover_image ? <img src={getCoverUrl(product.cover_image) ?? ""} srcSet={getCoverSrcSet(product.cover_image) ?? undefined} sizes="(max-width: 900px) 90vw, 480px" alt={product.title_et} className="max-h-[800px] w-auto max-w-[90%] filter drop-shadow-[_-18px_24px_28px_rgba(36,26,16,0.28)] max-[900px]:max-h-[600px] max-[600px]:max-h-[450px]" loading="eager" /> : <div className="aspect-[3/4] w-[75%] bg-muted/10 flex items-center justify-center text-muted text-center p-4">{product.title_et}</div>}
         </div>
         <div className="flex flex-col justify-center gap-4">
           <Breadcrumbs crumbs={[{ label: "Esileht", href: "/" }, { label: "Raamatud", href: "/raamatud" }, { label: product.title_et }]} />

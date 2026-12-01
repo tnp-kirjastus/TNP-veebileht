@@ -39,3 +39,15 @@ export function parseReleaseDate(raw: unknown): string | null {
   const dates = String(raw).split("|").map(parseEtDate).filter((d): d is string => d !== null);
   return dates.sort()[0] ?? null;
 }
+
+// SILDID veerg: "SOODUS", "LEIUNURK|JÕULULUGEMIST" vms. Eraldajaks | või ;
+// (koma EI ole eraldaja, sest see võib esineda kampaania nimes).
+// Duplikaadid eemaldatakse.
+export function parseTagList(raw: unknown): string[] {
+  if (raw == null) return [];
+  const parts = String(raw)
+    .split(/[|;]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set(parts)];
+}

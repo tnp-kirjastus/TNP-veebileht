@@ -13,7 +13,10 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "set NODE_OPTIONS=--use-system-ca && vitest run",
-    "db:types": "set NODE_OPTIONS=--use-system-ca && node scripts/generate-db-types.mjs"
+    "db:types": "set NODE_OPTIONS=--use-system-ca && node scripts/generate-db-types.mjs",
+    "covers:variants": "set NODE_OPTIONS=--use-system-ca && node scripts/generate-cover-variants.mjs",
+    "log:build": "node scripts/push-log.mjs",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.5.1",

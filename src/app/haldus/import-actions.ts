@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { extractZip } from "@/lib/zip";
 import { createArchiveUploadUrl, downloadArchive, deleteArchive } from "@/lib/import-archive";
 import { slugify } from "@/lib/slugify";
-import { parseFlag, parseReleaseDate } from "@/lib/import-parse";
+import { parseEtDate, parseFlag, parseReleaseDate, parseTagList } from "@/lib/import-parse";
 import {
   classifyImportFile,
   matchAssetEntries,
@@ -81,6 +81,116 @@ function parsePipeList(raw: string | undefined): string[] {
   return String(raw).split("|").map((s) => s.trim()).filter(Boolean);
 }
 
+interface CampaignLookup {
+  /** Väiketähtedega silt → kampaania. */
+  byName: Map<string, { id: string; name: string }>;
+  /** Toote id → kampaaniate id-d, millesse toode juba kuulub. */
+  productCampaigns: Map<string, Set<string>>;
+}
+
+/**
+ * SILDID veerg viitab `content.campaigns` kirjetele (silt = kampaania nimi).
+ * Kampaaniad loetakse ette, et võrdlus näitaks, millised sildid on olemas ja
+ * millised tuleb importimisel luua.
+ */
+async function loadCampaignLookup(
+  db: ReturnType<typeof createAdminClient>,
+): Promise<CampaignLookup> {
+  const byName = new Map<string, { id: string; name: string }>();
+  const productCampaigns = new Map<string, Set<string>>();
+
+  const campaigns: Array<{ id: string; name_et: string }> = [];
+  let cFrom = 0;
+  while (true) {
+    const { data } = await db.schema("content").from("campaigns").select("id,name_et").range(cFrom, cFrom + 999);
+    if (!data || data.length === 0) break;
+    campaigns.push(...(data as Array<{ id: string; name_et: string }>));
+    if (data.length < 1000) break;
+    cFrom += 1000;
+  }
+  for (const c of campaigns) {
+    const name = String(c.name_et ?? "").trim();
+    if (name) byName.set(name.toLowerCase(), { id: String(c.id), name });
+  }
+
+  let cpFrom = 0;
+  while (true) {
+    const { data } = await db.schema("content").from("campaign_products").select("campaign_id,product_id").range(cpFrom, cpFrom + 999);
+    if (!data || data.length === 0) break;
+    for (const cp of data as Array<{ campaign_id: string; product_id: string }>) {
+      const pid = String(cp.product_id);
+      if (!productCampaigns.has(pid)) productCampaigns.set(pid, new Set());
+      productCampaigns.get(pid)!.add(String(cp.campaign_id));
+    }
+    if (data.length < 1000) break;
+    cpFrom += 1000;
+  }
+
+  return { byName, productCampaigns };
+}
+
+/**
+ * SILDID kirjapiltide kontroll: "LEIUNURK", "Leiunurk" ja "LEIUNURK " on
+ * sisuliselt sama silt. Ilma hoiatuseta jäävad need tabelis erinevalt
+ * kirjutatuks (ja tühikute erinevuse korral tekib isegi eraldi kampaania).
+ */
+function tagSpellingWarnings(
+  rows: Array<Record<string, unknown>>,
+  tagField: string,
+  lookup: CampaignLookup,
+): string[] {
+  const variants = new Map<string, Set<string>>();
+  const add = (key: string, label: string) => {
+    if (!variants.has(key)) variants.set(key, new Set());
+    variants.get(key)!.add(label);
+  };
+  for (const row of rows) {
+    for (const tag of parseTagList(row[tagField])) {
+      const key = tag.toLowerCase().replace(/\s+/g, " ");
+      add(key, tag);
+      const existing = lookup.byName.get(tag.trim().toLowerCase());
+      if (existing) add(key, existing.name);
+    }
+  }
+  const warnings: string[] = [];
+  for (const names of variants.values()) {
+    if (names.size < 2) continue;
+    warnings.push(
+      `Sama sildi erinev kirjapilt: ${[...names].map((n) => `"${n}"`).join(", ")}. Kasuta kõikjal ühtset nime.`,
+    );
+  }
+  return warnings;
+}
+
+/** Leiab sildi nime järgi kampaania; kui puudub, loob selle (püsikampaania ilma kuupäevadeta). */
+async function ensureCampaign(
+  db: ReturnType<typeof createAdminClient>,
+  lookup: CampaignLookup,
+  name: string,
+): Promise<string | null> {
+  const key = name.trim().toLowerCase();
+  const found = lookup.byName.get(key);
+  if (found) return found.id;
+
+  const base = slugify(name).slice(0, 180) || "silt";
+  let slug = base;
+  for (let i = 2; ; i += 1) {
+    const { data, error } = await db
+      .schema("content")
+      .from("campaigns")
+      .insert({ name_et: name.trim(), slug, is_active: true })
+      .select("id")
+      .single();
+    if (!error) {
+      const id = String(data.id);
+      lookup.byName.set(key, { id, name: name.trim() });
+      return id;
+    }
+    if (error.code !== "23505") return null;
+    slug = `${base}-${i}`;
+  }
+}
+
 interface ExistingProduct {
   id: string;
   sku: string;
@@ -88,6 +198,8 @@ interface ExistingProduct {
   title_et: string;
   price: number;
   sale_price: number | null;
+  sale_start: string | null;
+  sale_end: string | null;
   stock: number;
   cover_image: string | null;
   binding: string | null;
@@ -252,7 +364,7 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   const allExisting: ExistingProduct[] = [];
   let eFrom = 0;
   while (true) {
-    const { data } = await db.schema("commerce").from("products").select("id,sku,slug,title_et,price,sale_price,stock,cover_image,binding,pages,release_date,origin,is_archived,is_upcoming,allow_preorder,is_cat_pick").range(eFrom, eFrom + 999);
+    const { data } = await db.schema("commerce").from("products").select("id,sku,slug,title_et,price,sale_price,sale_start,sale_end,stock,cover_image,binding,pages,release_date,origin,is_archived,is_upcoming,allow_preorder,is_cat_pick").range(eFrom, eFrom + 999);
     if (!data || data.length === 0) break;
     allExisting.push(...data as ExistingProduct[]);
     if (data.length < 1000) break;
@@ -262,6 +374,14 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   for (const p of allExisting) {
     if (p.sku) existingBySku.set(String(p.sku).trim().toUpperCase(), p);
   }
+
+  const tagField = mapping.tags || mapping.tag || mapping.SILDID || null;
+  const campaignLookup = tagField
+    ? await loadCampaignLookup(db)
+    : { byName: new Map(), productCampaigns: new Map() } satisfies CampaignLookup;
+
+  const warnings: string[] = [];
+  if (tagField) warnings.push(...tagSpellingWarnings(rows, tagField, campaignLookup));
 
   const results: ImportResult[] = [];
 
@@ -339,11 +459,39 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
     const { matched: matchedAssets } = matchAssetEntries(rowIsbn, rowIsbn13, archiveEntries);
     const assetNames = matchedAssets.map((a) => (a.ambiguous ? `${a.name} (mitmetähenduslik)` : a.name));
 
+    // Soodustuse algus/lõpp → toote sale_start/sale_end.
+    const saleStartFieldC = mapping.sale_start || mapping.saleStart || null;
+    const saleEndFieldC = mapping.sale_end || mapping.saleEnd || null;
+    const newSaleStart = saleStartFieldC && row[saleStartFieldC] != null
+      ? parseEtDate(String(row[saleStartFieldC])) : null;
+    const newSaleEnd = saleEndFieldC && row[saleEndFieldC] != null
+      ? parseEtDate(String(row[saleEndFieldC])) : null;
+    const oldSaleStart = String(existingProduct?.sale_start ?? "").slice(0, 10);
+    const oldSaleEnd = String(existingProduct?.sale_end ?? "").slice(0, 10);
+    if (newSaleStart && newSaleStart !== oldSaleStart) {
+      changes.push({ field: "sale_start", before: oldSaleStart, after: newSaleStart });
+    }
+    if (newSaleEnd && newSaleEnd !== oldSaleEnd) {
+      changes.push({ field: "sale_end", before: oldSaleEnd, after: newSaleEnd });
+    }
+
+    // SILDID → kampaaniate liikmelisus (puuduv silt luuakse importimisel).
+    if (tagField) {
+      for (const tag of parseTagList(row[tagField])) {
+        const campaign = campaignLookup.byName.get(tag.toLowerCase());
+        if (!campaign) {
+          changes.push({ field: `silt: ${tag}`, before: "", after: "luuakse uus silt" });
+        } else if (!existingProduct || !campaignLookup.productCampaigns.get(existingProduct.id)?.has(campaign.id)) {
+          changes.push({ field: `silt: ${tag}`, before: "", after: "lisatakse kampaaniasse" });
+        }
+      }
+    }
+
     if (!existingProduct) {
       results.push({
         row: i + 1, sku, title,
         status: errors.length > 0 ? "invalid" : "new",
-        changes: [], errors,
+        changes, errors,
         media: { ...mediaInfo, status: errors.length > 0 ? "missing" : mediaStatus },
         assets: assetNames.length ? assetNames : undefined,
       });
@@ -386,7 +534,8 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
     if (salePriceFieldC && row[salePriceFieldC] != null) {
       const newSp = parseFloat(String(row[salePriceFieldC]).replace(",", "."));
       const oldSp = existingProduct.sale_price != null ? Number(existingProduct.sale_price) : null;
-      if (!isNaN(newSp) && newSp !== oldSp) {
+      // 0 tähendab "soodushinda ei ole" — muidu muutuks raamat 0 € hinnaga soodustooteks.
+      if (!isNaN(newSp) && newSp > 0 && newSp !== oldSp) {
         changes.push({ field: "sale_price", before: oldSp ?? "", after: newSp });
       }
     }
@@ -476,7 +625,6 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   }
 
   // Paketis olevad lisamaterjalid, mille tüvi ei vasta ühegi rea ISBN-ile
-  const warnings: string[] = [];
   const rowStems = new Set<string>();
   for (const row of rows) {
     const s = normalizeIsbn(String(row[skuField] ?? "").trim());
@@ -556,6 +704,10 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     const saleStartField = mapping.sale_start || mapping.saleStart || null;
     const saleEndField = mapping.sale_end || mapping.saleEnd || null;
     const kassField = mapping.is_cat || null;
+    const tagField = mapping.tags || mapping.tag || mapping.SILDID || null;
+    const campaignLookup = tagField
+      ? await loadCampaignLookup(db)
+      : { byName: new Map(), productCampaigns: new Map() } satisfies CampaignLookup;
 
     // Pre-fetch taxonomy lookup maps
     const catLookup = new Map<string, string>();
@@ -678,14 +830,14 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
 
         if (salePriceField && row[salePriceField] != null) {
           const sp = parseFloat(String(row[salePriceField]).replace(",", "."));
-          if (!isNaN(sp)) update.sale_price = sp;
+          if (!isNaN(sp) && sp > 0) update.sale_price = sp;
         }
         if (saleStartField && row[saleStartField] != null) {
-          const v = String(row[saleStartField]).trim();
+          const v = parseEtDate(String(row[saleStartField]));
           if (v) update.sale_start = v;
         }
         if (saleEndField && row[saleEndField] != null) {
-          const v = String(row[saleEndField]).trim();
+          const v = parseEtDate(String(row[saleEndField]));
           if (v) update.sale_end = v;
         }
         if (bindingField && row[bindingField] != null) {
@@ -773,14 +925,14 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
 
         if (salePriceField && row[salePriceField] != null) {
           const sp = parseFloat(String(row[salePriceField]).replace(",", "."));
-          if (!isNaN(sp)) insert.sale_price = sp;
+          if (!isNaN(sp) && sp > 0) insert.sale_price = sp;
         }
         if (saleStartField && row[saleStartField] != null) {
-          const v = String(row[saleStartField]).trim();
+          const v = parseEtDate(String(row[saleStartField]));
           if (v) insert.sale_start = v;
         }
         if (saleEndField && row[saleEndField] != null) {
-          const v = String(row[saleEndField]).trim();
+          const v = parseEtDate(String(row[saleEndField]));
           if (v) insert.sale_end = v;
         }
         if (bindingField && row[bindingField] != null) {
@@ -812,6 +964,21 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
       }
 
       productIdsBySku.set(sku, productId);
+
+      // --- Sildid (kampaaniad) ---
+      if (tagField && row[tagField] != null) {
+        const pcSet = campaignLookup.productCampaigns.get(productId) || new Set<string>();
+        for (const tag of parseTagList(row[tagField])) {
+          const campaignId = await ensureCampaign(db, campaignLookup, tag);
+          if (!campaignId || pcSet.has(campaignId)) continue;
+          await db.schema("content").from("campaign_products").upsert(
+            { campaign_id: campaignId, product_id: productId },
+            { onConflict: "campaign_id,product_id", ignoreDuplicates: true }
+          ).maybeSingle();
+          pcSet.add(campaignId);
+        }
+        campaignLookup.productCampaigns.set(productId, pcSet);
+      }
 
       // --- Categories ---
       if (catField && row[catField] != null) {

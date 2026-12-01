@@ -171,6 +171,120 @@ export async function getSaleProducts(): Promise<Product[]> {
   return (data as unknown as VProductRow[]).map(rowToProduct);
 }
 
+// ---------------------------------------------------------------------------
+// Kampaaniad (sildid) koos toodetega
+// ---------------------------------------------------------------------------
+
+export interface Campaign {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  products: Product[];
+}
+
+interface CampaignRow {
+  id: string;
+  slug: string;
+  name_et: string;
+  description_et: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+}
+
+/**
+ * Kõik aktiivsed kampaaniad koos toodetega. Kampaania = importfaili SILDID
+ * väärtus; kuupäevade puudumine tähendab püsikampaaniat.
+ */
+const loadCampaigns = cache(async (): Promise<Campaign[]> => {
+  const db = createAdminClient();
+  const rows: CampaignRow[] = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await db
+      .schema("content")
+      .from("campaigns")
+      .select("id,slug,name_et,description_et,starts_at,ends_at")
+      .eq("is_active", true)
+      .order("starts_at", { ascending: false, nullsFirst: false })
+      .order("name_et", { ascending: true })
+      .range(from, from + 999);
+    if (error) throw new Error(`getCampaigns: ${error.message}`);
+    if (!data || data.length === 0) break;
+    rows.push(...(data as CampaignRow[]));
+    if (data.length < 1000) break;
+    from += 1000;
+  }
+  if (rows.length === 0) return [];
+
+  const campaignIds = rows.map((r) => r.id);
+  const productIdsByCampaign = new Map<string, string[]>();
+  for (const id of campaignIds) productIdsByCampaign.set(id, []);
+
+  let cpFrom = 0;
+  while (true) {
+    const { data, error } = await db
+      .schema("content")
+      .from("campaign_products")
+      .select("campaign_id,product_id")
+      .in("campaign_id", campaignIds)
+      .range(cpFrom, cpFrom + 999);
+    if (error) throw new Error(`getCampaigns: ${error.message}`);
+    if (!data || data.length === 0) break;
+    for (const cp of data as Array<{ campaign_id: string; product_id: string }>) {
+      productIdsByCampaign.get(String(cp.campaign_id))?.push(String(cp.product_id));
+    }
+    if (data.length < 1000) break;
+    cpFrom += 1000;
+  }
+
+  const allProductIds = [...new Set([...productIdsByCampaign.values()].flat())];
+  const productById = new Map<string, Product>();
+  for (let i = 0; i < allProductIds.length; i += 200) {
+    const chunk = allProductIds.slice(i, i + 200);
+    const { data, error } = await productsTable()
+      .select(CARD_COLUMNS)
+      .in("id", chunk)
+      .eq("is_archived", false);
+    if (error) throw new Error(`getCampaigns: ${error.message}`);
+    for (const row of (data ?? []) as unknown as VProductRow[]) {
+      const product = rowToProduct(row);
+      productById.set(product.id, product);
+    }
+  }
+
+  return rows.map((r) => ({
+    id: r.id,
+    slug: r.slug,
+    name: r.name_et,
+    description: r.description_et,
+    startsAt: r.starts_at,
+    endsAt: r.ends_at,
+    products: (productIdsByCampaign.get(r.id) ?? [])
+      .map((id) => productById.get(id))
+      .filter((p): p is Product => Boolean(p))
+      .sort((a, b) => (b.release_date || "").localeCompare(a.release_date || "") || a.title_et.localeCompare(b.title_et, "et")),
+  }));
+});
+
+export async function getCampaigns(): Promise<Campaign[]> {
+  return loadCampaigns();
+}
+
+export const getCampaignBySlug = cache(async (slug: string): Promise<Campaign | null> => {
+  const campaigns = await loadCampaigns();
+  return campaigns.find((campaign) => campaign.slug === slug) ?? null;
+});
+
+// Kas kampaania aken on praegu avatud (kuupäevadeta = püsiv).
+export function isCampaignLive(campaign: Pick<Campaign, "startsAt" | "endsAt">, now = new Date()): boolean {
+  if (campaign.startsAt && new Date(campaign.startsAt).getTime() > now.getTime()) return false;
+  if (campaign.endsAt && new Date(campaign.endsAt).getTime() < now.getTime()) return false;
+  return true;
+}
+
 // Püsivalt soodsad: soodushind ilma kampaania-aknata (peegeldab RPC sale_open reeglit).
 export async function getOpenSaleProducts(limit = 10): Promise<Product[]> {
   const { data, error } = await productsTable()
@@ -468,11 +582,17 @@ export const getSeriesBySlug = cache(async (slug: string): Promise<Series | null
   const { data, error } = await createAdminClient()
     .schema("content")
     .from("series")
-    .select("slug,name_et")
+    .select("slug,name_et,description_et")
     .eq("slug", slug)
     .maybeSingle();
   if (error) throw new Error(`getSeriesBySlug: ${error.message}`);
-  return data ? { name: (data as { name_et: string }).name_et, slug: (data as { slug: string }).slug } : null;
+  return data
+    ? {
+        name: (data as { name_et: string }).name_et,
+        slug: (data as { slug: string }).slug,
+        description: (data as { description_et: string | null }).description_et,
+      }
+    : null;
 });
 
 export const getPeople = cache(async (): Promise<Person[]> => {

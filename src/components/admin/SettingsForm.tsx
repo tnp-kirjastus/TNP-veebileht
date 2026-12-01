@@ -2,6 +2,7 @@
 
 import { useState, useActionState, useRef } from "react";
 import { FormField } from "@/components/admin/FormField";
+import { CatIcon } from "@/components/CatIcon";
 import { saveStoreSettings } from "@/app/haldus/settings-actions";
 import type { StoreSettings } from "@/app/haldus/settings-actions";
 
@@ -34,6 +35,7 @@ const STATUS_KEYS = [
 export function SettingsForm({ settings }: { settings: StoreSettings }) {
   const [tab, setTab] = useState<Tab>("shipping");
   const [local, setLocal] = useState(settings);
+  const [iconPreview, setIconPreview] = useState<string | null>(null);
   const [expandedStatus, setExpandedStatus] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -100,15 +102,22 @@ export function SettingsForm({ settings }: { settings: StoreSettings }) {
     setLocal((prev) => ({ ...prev, social: { ...prev.social, [field]: value } }));
   }
 
-  function updateTheme(field: string, value: string) {
+  function updateTheme<K extends keyof StoreSettings["theme"]>(field: K, value: StoreSettings["theme"][K]) {
     setLocal((prev) => ({ ...prev, theme: { ...prev.theme, [field]: value } }));
   }
 
   const [state, action, pending] = useActionState(saveStoreSettings, undefined);
+  // Pärast õnnestunud ikooni üleslaadimist ei tohi järgmine salvestus vana URL-i
+  // üle kirjutada: väärtus tuletatakse action'i vastusest, mitte efektist.
+  const effectiveNavIconUrl = state?.navIconUrl ?? local.theme.navIconUrl;
+  const settingsForSubmit = {
+    ...local,
+    theme: { ...local.theme, navIconUrl: effectiveNavIconUrl },
+  };
 
   return (
     <form ref={formRef} action={action}>
-      <input type="hidden" name="settings" value={JSON.stringify(local)} readOnly />
+      <input type="hidden" name="settings" value={JSON.stringify(settingsForSubmit)} readOnly />
 
       <div className="flex gap-0 mb-6 border-b border-line">
         {TABS.map(({ key, label }) => (
@@ -485,6 +494,46 @@ export function SettingsForm({ settings }: { settings: StoreSettings }) {
                 className="w-10 h-10 border border-line cursor-pointer p-0"
               />
             </div>
+          </FormField>
+
+          <FormField label="Menüü ikoon (SVG või läbipaistev PNG)">
+            <div className="flex items-center gap-3">
+              <div className="w-14 h-14 border border-line bg-paper grid place-items-center overflow-hidden">
+                {iconPreview || effectiveNavIconUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={iconPreview ?? effectiveNavIconUrl}
+                    alt=""
+                    className="max-h-12 max-w-12 object-contain"
+                  />
+                ) : (
+                  <CatIcon size={28} />
+                )}
+              </div>
+              <input
+                key={effectiveNavIconUrl}
+                type="file"
+                name="navIconFile"
+                accept=".svg,image/svg+xml,.png,image/png"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  setIconPreview(file ? URL.createObjectURL(file) : null);
+                }}
+                className="text-sm"
+              />
+            </div>
+            <p className="text-xs text-muted mt-1">Kuvatakse menüüs „Kass“ lingi juures. Max 512 KB.</p>
+          </FormField>
+
+          <FormField label="Menüü ikooni kõrgus (px)">
+            <input
+              type="number"
+              min={8}
+              max={160}
+              value={local.theme.navIconHeight}
+              onChange={(e) => updateTheme("navIconHeight", Number(e.target.value))}
+              className="w-32 border border-line px-3 py-2 text-sm bg-paper"
+            />
           </FormField>
         </div>
       )}
