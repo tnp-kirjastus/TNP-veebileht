@@ -448,6 +448,25 @@ export async function getAllProducts(): Promise<Product[]> {
   return rows.map(rowToProduct);
 }
 
+/**
+ * Kõigi toodete slugid tootelehtede eelrenderdamiseks (generateStaticParams).
+ * Kerge päring — ainult slug-veerg, mitte terved tooteread.
+ */
+export async function getAllProductSlugs(): Promise<string[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  const rows = await fetchAllPages<{ slug: string }>("getAllProductSlugs", (from, to) =>
+    asPage<{ slug: string }>(
+      productsTable()
+        .select("slug")
+        .order("slug", { ascending: true })
+        .range(from, to),
+    ),
+  );
+  return rows.map((row) => row.slug);
+}
+
 export async function getArchivedProducts(): Promise<Product[]> {
   "use cache";
   cacheTag("catalog");

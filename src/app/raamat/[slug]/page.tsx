@@ -7,7 +7,7 @@ import { ProductGallery } from "./ProductGallery";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { getCategories, getPeopleByNames, getProductBySlug, getProductImages, getRelatedProducts, getSameSeriesProducts, getSameAuthorProducts } from "@/lib/db/catalog";
+import { getCategories, getAllProductSlugs, getPeopleByNames, getProductBySlug, getProductImages, getRelatedProducts, getSameSeriesProducts, getSameAuthorProducts } from "@/lib/db/catalog";
 import { isOnSale, formatEuro, formatDate, formatEditions } from "@/lib/product-utils";
 import type { Product } from "@/lib/data-types";
 import { plainText, sanitizeRichText } from "@/lib/sanitize";
@@ -23,6 +23,14 @@ function coverAbsoluteUrl(coverImage: string | null): string | null {
 }
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
+
+// Kõik tootelehed renderdatakse build'i ajal valmis → iga toote avamine on
+// CDN-ist hetkeline ka esimesel külastusel. Uued tooted (pärast build'i)
+// renderdatakse endiselt nõudmisel (dynamicParams = true) ja cache'takse.
+export async function generateStaticParams() {
+  const slugs = await getAllProductSlugs();
+  return slugs.map((slug) => ({ slug }));
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
