@@ -7,7 +7,7 @@ import { ProfileDrawerProvider } from "@/lib/profile-drawer-context";
 import { ProfileDrawerWrapper } from "@/components/profiil/ProfileDrawerWrapper";
 import { AccentTheme } from "@/components/AccentTheme";
 import { NavIconProvider } from "@/lib/nav-icon-context";
-import { getStoreSettings } from "@/lib/settings";
+import { getStoreSettingsCached } from "@/lib/settings";
 import { siteUrl } from "@/lib/env";
 import "./globals.css";
 
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const { theme } = await getStoreSettings();
+  const { theme } = await getStoreSettingsCached();
   return (
     <html lang="et">
       <head>

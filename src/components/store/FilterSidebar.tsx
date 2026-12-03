@@ -132,19 +132,37 @@ export function FilterSidebar({ categories, currentParams }: {
     router.push(archiveActive ? buildUrl({ archive: undefined, archived: undefined }) : buildUrl({ archive: ARCHIVE_FILTER.value }));
   }
 
-  function handleCategoryToggle(cat: CategoryItem) {
-    const childSlugs = cat.children && cat.children.length > 0
-      ? getAllChildSlugs(cat)
-      : [cat.slug];
-
-    const allSelected = childSlugs.every((s) => selectedCategories.includes(s));
+  function handleCategoryToggle(cat: CategoryItem, parent?: CategoryItem) {
     let newSelected: string[];
-    if (allSelected) {
-      newSelected = selectedCategories.filter((s) => !childSlugs.includes(s));
+
+    if (parent && !cat.children?.length) {
+      // Alamkategooria. Kui vanem on valitud, katab see juba kõiki alamategooriaid —
+      // ühe maha võtmisel asendame vanema kõigi teiste alamatega, et valik päriselt
+      // kitseneks (muidu jääks vanem selle ikkagi sisse).
+      if (selectedCategories.includes(cat.slug)) {
+        if (selectedCategories.includes(parent.slug)) {
+          newSelected = selectedCategories.filter((s) => s !== parent.slug && s !== cat.slug);
+          for (const sibling of getAllChildSlugs(parent)) {
+            if (sibling !== cat.slug && !newSelected.includes(sibling)) newSelected.push(sibling);
+          }
+        } else {
+          newSelected = selectedCategories.filter((s) => s !== cat.slug);
+        }
+      } else if (selectedCategories.includes(parent.slug)) {
+        newSelected = selectedCategories;
+      } else {
+        newSelected = [...selectedCategories, cat.slug];
+      }
     } else {
-      const toAdd = childSlugs.filter((s) => !selectedCategories.includes(s));
-      newSelected = [...selectedCategories, ...toAdd];
+      // Juur- või lehtkategooria: lülita terve haru (vanem + kõik alamad) korraga.
+      // Vanem peab olema kaasas, sest osa tooteid on seotud ainult vanemaga.
+      const group = cat.children?.length ? [cat.slug, ...getAllChildSlugs(cat)] : [cat.slug];
+      const allSelected = group.every((s) => selectedCategories.includes(s));
+      newSelected = allSelected
+        ? selectedCategories.filter((s) => !group.includes(s))
+        : [...selectedCategories, ...group.filter((s) => !selectedCategories.includes(s))];
     }
+
     router.push(buildCategoryUrl(newSelected));
   }
 
@@ -189,7 +207,7 @@ export function FilterSidebar({ categories, currentParams }: {
 
         {categories.map((cat) => (
           <CategoryTreeGroup key={cat.id} category={cat} selectedCategories={selectedCategories}
-            onToggle={(c) => handleCategoryToggle(c)} />
+            onToggle={(c, parent) => handleCategoryToggle(c, parent)} />
         ))}
 
         {/* Arhiivifilter paneeli kõige lõpus */}
@@ -211,11 +229,12 @@ export function FilterSidebar({ categories, currentParams }: {
 function CategoryTreeGroup({ category, selectedCategories, onToggle }: {
   category: CategoryItem;
   selectedCategories: string[];
-  onToggle: (cat: CategoryItem) => void;
+  onToggle: (cat: CategoryItem, parent?: CategoryItem) => void;
 }) {
   const hasChildren = !!category.children?.length;
   const childSlugs = hasChildren ? getAllChildSlugs(category) : [];
-  const effectiveSlugs = hasChildren ? childSlugs : [category.slug];
+  // Vanem ise kuulub valikusse: osa tooteid on seotud ainult juurkategooriaga.
+  const effectiveSlugs = hasChildren ? [category.slug, ...childSlugs] : [category.slug];
   const selectedCount = effectiveSlugs.filter((s) => selectedCategories.includes(s)).length;
   const isChecked = effectiveSlugs.length > 0 && selectedCount === effectiveSlugs.length;
   const isIndeterminate = selectedCount > 0 && selectedCount < effectiveSlugs.length;
@@ -245,13 +264,13 @@ function CategoryTreeGroup({ category, selectedCategories, onToggle }: {
             const childActive = selectedCategories.includes(child.slug);
             return (
               <div key={child.id} className="flex items-center">
-                <button onClick={() => onToggle(child)} role="checkbox" aria-checked={childActive}
+                <button onClick={() => onToggle(child, category)} role="checkbox" aria-checked={childActive}
                   aria-label={child.name_et}
                   className="flex-shrink-0 w-[18px] h-[18px] border grid place-items-center bg-transparent cursor-pointer mr-[8px]"
                   style={{ borderColor: childActive ? "#333" : "#8e969b", backgroundColor: childActive ? "#333" : "transparent" }}>
                   {childActive && <span className="w-[9px] h-[5px] border-l-[2px] border-b-[2px] border-white -rotate-45 -translate-y-px" />}
                 </button>
-                <button onClick={() => onToggle(child)}
+                <button onClick={() => onToggle(child, category)}
                   className={`flex-1 py-[7px] px-2 text-left bg-transparent cursor-pointer transition-colors
                     ${childActive ? "text-ink font-bold bg-soft" : "text-muted hover:text-ink hover:font-bold hover:bg-soft"}`}>
                   {child.name_et}

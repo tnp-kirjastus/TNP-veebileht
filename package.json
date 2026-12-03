@@ -15,6 +15,8 @@
     "test": "set NODE_OPTIONS=--use-system-ca && vitest run",
     "db:types": "set NODE_OPTIONS=--use-system-ca && node scripts/generate-db-types.mjs",
     "covers:variants": "set NODE_OPTIONS=--use-system-ca && node scripts/generate-cover-variants.mjs",
+    "covers:check": "node scripts/check-cover-files.mjs",
+    "covers:fix": "node scripts/check-cover-files.mjs --fix",
     "log:build": "node scripts/push-log.mjs",
     "prepare": "node scripts/install-hooks.mjs"
   },

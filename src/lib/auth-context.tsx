@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useCallback, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/browser";
 import type { User } from "@supabase/supabase-js";
 
@@ -41,7 +41,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
-  const sb = createClient();
+  // Üks klient kogu elutsükli jooksul — muidu muutub see igal renderdusel,
+  // useCallback'id ja auth-efekt käivituvad uuesti ning teevad korduvaid päringuid.
+  const sb = useMemo(() => createClient(), []);
 
   const fetchProfile = useCallback(async (userId: string) => {
     const { data } = await sb.from("profiles").select("*").eq("id", userId).maybeSingle();

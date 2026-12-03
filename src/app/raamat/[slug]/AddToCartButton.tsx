@@ -42,7 +42,7 @@ export function AddToCartButton({ product, disabled = false }: {
     : isUpcomingNoPreorder
       ? "Ilmumas"
       : isUpcomingPreorder
-        ? "Ettetelli"
+        ? "Telli ette"
         : isOutOfStock
           ? "Küsi saadavust"
           : added

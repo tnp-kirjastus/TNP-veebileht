@@ -36,7 +36,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 
 function mapProduct(p: Product) {
   const onSale = isOnSale(p);
-  return { slug: p.slug, title: p.title_et, author: p.people.author?.join(", ") || "", price: p.price, salePrice: p.sale_price, effectivePrice: onSale ? p.sale_price! : p.price, coverImage: p.cover_image, isUpcoming: p.is_upcoming, allowPreorder: p.allow_preorder, isOnSale: onSale, salePercent: getSalePercent(p), isArchived: p.is_archived };
+  return { slug: p.slug, title: p.title_et, author: p.people.author?.join(", ") || "", price: p.price, salePrice: p.sale_price, effectivePrice: onSale ? p.sale_price! : p.price, coverImage: p.cover_image, isUpcoming: p.is_upcoming, allowPreorder: p.allow_preorder, isLastCopy: p.is_last_copy, isOnSale: onSale, salePercent: getSalePercent(p), isArchived: p.is_archived };
 }
 
 function buildPageHref(params: SearchParams, page: number) {
@@ -54,6 +54,44 @@ function buildPageHref(params: SearchParams, page: number) {
 }
 
 const PERSON_ROLES = ["author", "translator", "designer", "illustrator", "editor"] as const;
+
+interface SidebarCategory {
+  slug: string;
+  name_et: string;
+  children?: SidebarCategory[];
+}
+
+/**
+ * Kuvab valitud kategooriad inimloetavalt: alamkategooriat ei korrata, kui
+ * tema vanem on juba valitud (vanem katab kõik alamad), ja duplikaadid
+ * eemaldatakse. Ilma selleta tekkis nt „Ilukirjandus, Ilukirjandus, …”.
+ */
+function categoryLabels(slugs: string[], tree: SidebarCategory[]): string {
+  const bySlug = new Map<string, { name: string; parent?: string }>();
+  const visit = (nodes: SidebarCategory[], parent?: string) => {
+    for (const node of nodes) {
+      bySlug.set(node.slug, { name: node.name_et, parent });
+      if (node.children?.length) visit(node.children, node.slug);
+    }
+  };
+  visit(tree);
+
+  const selected = new Set(slugs);
+  const hasSelectedAncestor = (slug: string): boolean => {
+    let parent = bySlug.get(slug)?.parent;
+    while (parent) {
+      if (selected.has(parent)) return true;
+      parent = bySlug.get(parent)?.parent;
+    }
+    return false;
+  };
+
+  return [...new Set(
+    slugs
+      .filter((slug) => !hasSelectedAncestor(slug))
+      .map((slug) => bySlug.get(slug)?.name ?? slug),
+  )].join(", ");
+}
 
 async function BooksContent({ params }: { params: SearchParams }) {
   const showArchived = params.archive === "true" || params.archived === "true";
@@ -125,10 +163,10 @@ async function BooksContent({ params }: { params: SearchParams }) {
           ? "Püsivalt soodsad"
           : `Otsing: ${new Date(params.sale_start).toLocaleDateString("et-EE")} – ${new Date(params.sale_end).toLocaleDateString("et-EE")}`)
     : params.category
-      ? (() => {
-          const slugs = Array.isArray(params.category) ? params.category : [params.category];
-          return slugs.map(s => categoryTreeForSidebar.find(c => c.slug === s || c.children?.some(cc => cc.slug === s))?.name_et || s).join(", ");
-        })()
+      ? categoryLabels(
+          Array.isArray(params.category) ? params.category : [params.category],
+          categoryTreeForSidebar,
+        )
     : t.books.title;
 
   return (

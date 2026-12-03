@@ -24,6 +24,8 @@ export interface ProductCardData {
   isUpcoming?: boolean;
   allow_preorder?: boolean;
   allowPreorder?: boolean;
+  is_last_copy?: boolean;
+  isLastCopy?: boolean;
   is_on_sale?: boolean;
   isOnSale?: boolean;
   sale_percent?: number;
@@ -50,17 +52,19 @@ export function ProductCard({
   const coverImage = product.cover_image || product.coverImage || "";
   const isUpcoming = product.is_upcoming || product.isUpcoming || false;
   const allowPreorder = product.allow_preorder ?? product.allowPreorder ?? false;
+  const isLastCopy = product.is_last_copy ?? product.isLastCopy ?? false;
   const isOnSale = product.is_on_sale || product.isOnSale || false;
   const salePercent = product.sale_percent ?? product.salePercent ?? 0;
   const isArchived = product.is_archived ?? product.isArchived ?? false;
   // Ilmuvad raamatud, millel ettetellimist pole, kuvatakse ilma hinnata —
-  // hind avaldatakse alles ilmumisel.
-  const hidePrice = isArchived || (isUpcoming && !allowPreorder);
+  // hind avaldatakse alles ilmumisel. Neid ei saa ka ostukorvi lisada.
+  const isUpcomingNoPreorder = isUpcoming && !allowPreorder;
+  const hidePrice = isArchived || isUpcomingNoPreorder;
   const imgWidth = variant === "home" ? "w-[86%]" : "w-[75%]";
   const titleSize = variant === "home" ? "text-[20px]" : "text-[19px]";
 
   function handleAddToCart() {
-    if (isArchived) return;
+    if (isArchived || isUpcomingNoPreorder) return;
     addItem({
       slug: product.slug,
       title,
@@ -102,10 +106,12 @@ export function ProductCard({
 
       <div className="mt-auto pt-[34px]">
         <h3 className={`font-heading ${titleSize} leading-[1.18]`}>
-          <Link href={`/raamat/${product.slug}`} className="hover:text-accent transition-colors">
+          {/* Kogu kaart on klõpsatav: link venib pseudo-elemendiga üle article'i. */}
+          <Link href={`/raamat/${product.slug}`} className="hover:text-accent transition-colors after:absolute after:inset-0 after:content-['']">
             {title}
           </Link>
           {isUpcoming && <span className="inline-block ml-[6px] text-[11px] font-extrabold text-leaf uppercase align-middle">Ilmumas</span>}
+          {isLastCopy && !isArchived && <span className="inline-block ml-[6px] text-[11px] font-extrabold text-accent uppercase align-middle">Viimane eksemplar</span>}
         </h3>
         {author && <p className="mt-1 text-muted text-sm">{author}</p>}
 
@@ -123,10 +129,10 @@ export function ProductCard({
             )}
           </div>
 
-          <div className="flex gap-[8px] opacity-0 group-hover:opacity-100 max-[900px]:opacity-100 transition-opacity duration-[220ms]">
-            <button disabled={isArchived} className="min-w-[42px] h-[42px] px-3 bg-panel grid place-items-center hover:bg-ink hover:text-white transition-colors disabled:bg-soft disabled:text-muted disabled:cursor-not-allowed"
-              onClick={handleAddToCart} aria-label={isArchived ? "Läbimüüdud" : "Lisa ostukorvi"}>
-              {isArchived ? <span className="text-xs font-extrabold">Läbimüüdud</span> :
+          <div className="relative z-[2] flex gap-[8px] opacity-0 group-hover:opacity-100 max-[900px]:opacity-100 transition-opacity duration-[220ms]">
+            <button disabled={isArchived || isUpcomingNoPreorder} className="min-w-[42px] h-[42px] px-3 bg-panel grid place-items-center hover:bg-ink hover:text-white transition-colors disabled:bg-soft disabled:text-muted disabled:cursor-not-allowed"
+              onClick={handleAddToCart} aria-label={isArchived ? "Läbimüüdud" : isUpcomingNoPreorder ? "Ilmumas" : "Lisa ostukorvi"}>
+              {isArchived ? <span className="text-xs font-extrabold">Läbimüüdud</span> : isUpcomingNoPreorder ? <span className="text-xs font-extrabold">Ilmumas</span> :
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M6 6h15l-2 8H8L6 3H3" /><circle cx="9" cy="20" r="1.6" /><circle cx="18" cy="20" r="1.6" />
               </svg>}

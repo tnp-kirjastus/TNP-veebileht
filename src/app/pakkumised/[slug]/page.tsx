@@ -26,6 +26,7 @@ function card(product: Product) {
     coverImage: product.cover_image,
     isUpcoming: product.is_upcoming,
     allowPreorder: product.allow_preorder,
+    isLastCopy: product.is_last_copy,
     isOnSale: sale,
     salePercent: getSalePercent(product),
   };
@@ -35,8 +36,9 @@ function formatDate(value: string) {
   return new Date(value).toLocaleDateString("et-EE");
 }
 
-function campaignPeriod(startsAt: string | null, endsAt: string | null) {
-  if (!startsAt && !endsAt) return "Püsiv kampaania";
+function campaignPeriod(startsAt: string | null, endsAt: string | null): string | null {
+  // Kuupäevadeta kampaanial perioodi ei kuvata.
+  if (!startsAt && !endsAt) return null;
   if (startsAt && endsAt) return `${formatDate(startsAt)} – ${formatDate(endsAt)}`;
   if (startsAt) return `${formatDate(startsAt)} – tähtajatu`;
   return `Kuni ${formatDate(endsAt!)}`;
@@ -58,7 +60,9 @@ export default async function CampaignPage({ params }: { params: Promise<{ slug:
           ]}
         />
         <section className="py-[48px] border-b border-line">
-          <p className="text-sm text-muted font-bold">{campaignPeriod(campaign.startsAt, campaign.endsAt)}</p>
+          {campaignPeriod(campaign.startsAt, campaign.endsAt) && (
+            <p className="text-sm text-muted font-bold">{campaignPeriod(campaign.startsAt, campaign.endsAt)}</p>
+          )}
           <h1 className="font-heading text-[clamp(42px,7vw,78px)] leading-none">{campaign.name}</h1>
           {campaign.description && (
             <p className="max-w-[720px] mt-4 text-muted whitespace-pre-line">{campaign.description}</p>

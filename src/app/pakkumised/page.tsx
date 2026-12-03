@@ -24,6 +24,7 @@ function card(product: Product) {
     coverImage: product.cover_image,
     isUpcoming: product.is_upcoming,
     allowPreorder: product.allow_preorder,
+    isLastCopy: product.is_last_copy,
     isOnSale: sale,
     salePercent: getSalePercent(product),
   };
@@ -33,8 +34,9 @@ function formatDate(value: string) {
   return new Date(value).toLocaleDateString("et-EE");
 }
 
-function campaignPeriod(startsAt: string | null, endsAt: string | null) {
-  if (!startsAt && !endsAt) return "Püsiv kampaania";
+function campaignPeriod(startsAt: string | null, endsAt: string | null): string | null {
+  // Kuupäevadeta kampaanial perioodi ei kuvata.
+  if (!startsAt && !endsAt) return null;
   if (startsAt && endsAt) return `${formatDate(startsAt)} – ${formatDate(endsAt)}`;
   if (startsAt) return `${formatDate(startsAt)} – tähtajatu`;
   return `Kuni ${formatDate(endsAt!)}`;
@@ -46,15 +48,11 @@ export default async function CampaignsPage() {
     (a, b) => getSalePercent(b) - getSalePercent(a) || a.title_et.localeCompare(b.title_et, "et")
   );
 
-  // Kampaania sektsioonid: ainult praegu avatud aknaga kampaaniad, millel on
-  // vähemalt üks kehtiva soodushinnaga toode.
+  // Kampaania sektsioonid: praegu avatud aknaga kampaaniad, millel on vähemalt
+  // üks toode. Kampaania on kureeritud nimekiri (silt), mitte ainult soodushind
+  // — seetõttu ei nõua tootelt kehtivat soodushinda.
   const campaignSections = campaigns
-    .filter((campaign) => isCampaignLive(campaign))
-    .map((campaign) => ({
-      ...campaign,
-      products: campaign.products.filter((product) => isOnSale(product)),
-    }))
-    .filter((campaign) => campaign.products.length > 0);
+    .filter((campaign) => isCampaignLive(campaign) && campaign.products.length > 0);
 
   const taggedProductIds = new Set(campaignSections.flatMap((campaign) => campaign.products.map((p) => p.id)));
   // Varuplokk: soodustooted, mis ei kuulu ühtegi kuvatavasse kampaamiasse.
@@ -75,7 +73,9 @@ export default async function CampaignsPage() {
           <Shell>
             <div className="flex justify-between items-end gap-4 mb-6 max-sm:items-start max-sm:flex-col">
               <div>
-                <p className="text-sm text-muted font-bold">{campaignPeriod(campaign.startsAt, campaign.endsAt)}</p>
+                {campaignPeriod(campaign.startsAt, campaign.endsAt) && (
+                  <p className="text-sm text-muted font-bold">{campaignPeriod(campaign.startsAt, campaign.endsAt)}</p>
+                )}
                 <h2 className="font-heading text-[32px] max-sm:text-[26px]">{campaign.name}</h2>
                 {campaign.description && <p className="text-muted mt-2 max-w-[640px]">{campaign.description}</p>}
               </div>

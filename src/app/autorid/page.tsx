@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LayoutFull, Shell } from "@/components/layout";
 import { Breadcrumbs } from "@/components/navigation/Breadcrumbs";
 import { NewsletterSection } from "@/components/store/NewsletterSection";
-import { getPeople, getActiveProducts } from "@/lib/db/catalog";
+import { getPeopleByNames, getActiveProducts } from "@/lib/db/catalog";
 
 export const metadata: Metadata = {
   title: "Autorid",
@@ -20,7 +20,7 @@ function getInitial(name: string): string {
 }
 
 export default async function AuthorsPage() {
-  const [people, products] = await Promise.all([getPeople(), getActiveProducts()]);
+  const products = await getActiveProducts();
 
   const authorBookCounts = new Map<string, number>();
   for (const product of products) {
@@ -29,6 +29,8 @@ export default async function AuthorsPage() {
     }
   }
 
+  // Küsi ainult autorite nimesid, mitte kõiki 2669 inimest.
+  const people = await getPeopleByNames([...authorBookCounts.keys()]);
   const authorsWithBooks = people.filter((p) => authorBookCounts.has(p.name));
 
   const grouped = Map.groupBy(authorsWithBooks, (author) => getInitial(author.name));

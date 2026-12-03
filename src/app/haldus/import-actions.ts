@@ -11,6 +11,7 @@ import { extractZip } from "@/lib/zip";
 import { createArchiveUploadUrl, downloadArchive, deleteArchive } from "@/lib/import-archive";
 import { slugify } from "@/lib/slugify";
 import { parseEtDate, parseFlag, parseReleaseDate, parseTagList } from "@/lib/import-parse";
+import { syncProductMedia } from "@/lib/publisher-media";
 import {
   classifyImportFile,
   matchAssetEntries,
@@ -75,6 +76,12 @@ interface ImportResult {
 }
 
 const COVER_COLUMN_ALIASES = ["cover_file", "cover_url", "Pilt", "Toote Kaanepilt"];
+
+// /meedia otsingu ajabudžet ja paralleelsus impordi ajal. Piir hoiab ära
+// serverless-funktsiooni ajalimiidi ületamise; järgmine import jätkab puuduvast.
+const MEDIA_SYNC_BUDGET_MS = 120_000;
+const MEDIA_SYNC_CONCURRENCY = 4;
+const MEDIA_LOOKUP_CHUNK = 200;
 
 function parsePipeList(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -210,6 +217,7 @@ interface ExistingProduct {
   is_upcoming: boolean;
   allow_preorder: boolean;
   is_cat_pick: boolean;
+  is_last_copy: boolean;
 }
 
 function findCoverColumn(mapping: Record<string, string>): string | null {
@@ -364,7 +372,7 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   const allExisting: ExistingProduct[] = [];
   let eFrom = 0;
   while (true) {
-    const { data } = await db.schema("commerce").from("products").select("id,sku,slug,title_et,price,sale_price,sale_start,sale_end,stock,cover_image,binding,pages,release_date,origin,is_archived,is_upcoming,allow_preorder,is_cat_pick").range(eFrom, eFrom + 999);
+    const { data } = await db.schema("commerce").from("products").select("id,sku,slug,title_et,price,sale_price,sale_start,sale_end,stock,cover_image,binding,pages,release_date,origin,is_archived,is_upcoming,allow_preorder,is_cat_pick,is_last_copy").range(eFrom, eFrom + 999);
     if (!data || data.length === 0) break;
     allExisting.push(...data as ExistingProduct[]);
     if (data.length < 1000) break;
@@ -610,6 +618,15 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
       }
     }
 
+    // VIIMANE EKSEMPLAR veerg (x = jah) → is_last_copy.
+    const lastCopyFieldC = mapping.is_last_copy || null;
+    if (lastCopyFieldC && row[lastCopyFieldC] != null) {
+      const newVal = parseFlag(row[lastCopyFieldC]);
+      if (newVal !== Boolean(existingProduct.is_last_copy)) {
+        changes.push({ field: "is_last_copy", before: String(Boolean(existingProduct.is_last_copy)), after: String(newVal) });
+      }
+    }
+
     if (mediaStatus === "replace" || mediaStatus === "new") {
       changes.push({ field: "cover_image", before: existingProduct.cover_image || "", after: mediaInfo.sourceFile || "(uus fail)" });
     }
@@ -643,6 +660,34 @@ export async function compareImport(_state: unknown, formData: FormData): Promis
   return { success: true, results, warnings: warnings.length ? warnings : undefined };
 }
 
+/**
+ * Jätab alles ainult tooted, millel on puuduv kaanepilt või galerii. Üks
+ * bulk-päring iga 200 id kohta hoiab ära 2 päringut iga imporditud toote kohta.
+ */
+async function filterProductsMissingMedia(
+  db: ReturnType<typeof createAdminClient>,
+  targets: Array<{ sku: string; productId: string }>,
+): Promise<Array<{ sku: string; productId: string }>> {
+  if (targets.length === 0) return [];
+  const ids = targets.map((target) => target.productId);
+  const withCover = new Set<string>();
+  const withGallery = new Set<string>();
+
+  for (let offset = 0; offset < ids.length; offset += MEDIA_LOOKUP_CHUNK) {
+    const chunk = ids.slice(offset, offset + MEDIA_LOOKUP_CHUNK);
+    const [covers, galleries] = await Promise.all([
+      db.schema("commerce").from("products").select("id").in("id", chunk).not("cover_image", "is", null),
+      db.schema("commerce").from("product_images").select("product_id").in("product_id", chunk),
+    ]);
+    for (const row of (covers.data ?? []) as Array<{ id: string }>) withCover.add(String(row.id));
+    for (const row of (galleries.data ?? []) as Array<{ product_id: string }>) {
+      withGallery.add(String(row.product_id));
+    }
+  }
+
+  return targets.filter((target) => !withCover.has(target.productId) || !withGallery.has(target.productId));
+}
+
 export async function applyImport(_state: unknown, formData: FormData): Promise<{
   success?: boolean;
   applied?: number;
@@ -650,6 +695,9 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
   error?: string;
   batchId?: string;
   assetsProcessed?: number;
+  mediaSynced?: number;
+  mediaFailed?: number;
+  mediaSkipped?: number;
 }> {
   const session = await requireAdminSession(["admin"]);
   const raw = JSON.parse(formData.get("payload") as string);
@@ -704,6 +752,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     const saleStartField = mapping.sale_start || mapping.saleStart || null;
     const saleEndField = mapping.sale_end || mapping.saleEnd || null;
     const kassField = mapping.is_cat || null;
+    const lastCopyField = mapping.is_last_copy || null;
     const tagField = mapping.tags || mapping.tag || mapping.SILDID || null;
     const campaignLookup = tagField
       ? await loadCampaignLookup(db)
@@ -797,6 +846,8 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
 
     // KASS veerg → is_cat_pick; tühi lahter ei muuda olemasolevat märget.
     const kassVal = kassField && row[kassField] != null ? parseFlag(row[kassField]) : null;
+    // VIIMANE EKSEMPLAR veerg → is_last_copy; tühi lahter ei muuda märget.
+    const lastCopyVal = lastCopyField && row[lastCopyField] != null ? parseFlag(row[lastCopyField]) : null;
 
     const { entry } = matchCoverFromArchive(sku, coverCol, row, archiveEntries);
     let newCoverKey: string | null = null;
@@ -867,6 +918,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
           update.allow_preorder = parseFlag(row[allowPreorderField]);
         }
         if (kassVal !== null) update.is_cat_pick = kassVal;
+        if (lastCopyVal !== null) update.is_last_copy = lastCopyVal;
 
         // Series
         if (seriesField && row[seriesField] != null) {
@@ -957,6 +1009,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
           insert.allow_preorder = parseFlag(row[allowPreorderField]);
         }
         if (kassVal !== null) insert.is_cat_pick = kassVal;
+        if (lastCopyVal !== null) insert.is_last_copy = lastCopyVal;
 
         const { data: inserted, error: insErr } = await db.schema("commerce").from("products").insert(insert).select("id,slug").single();
         if (insErr) throw new Error(`DB lisamine ebaõnnestus: ${insErr.message}`);
@@ -1068,6 +1121,47 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     }
   }
 
+  // Puuduvad kaaned/galeriid otsitakse /meedia kataloogist impordi käigus.
+  // Väike paralleelsus + ajabudžet hoiab ära funktsiooni ajalimiidi ületamise;
+  // ajapiiri taha jäänud tooted võetakse järgmisel impordil uuesti ette.
+  let mediaSynced = 0;
+  let mediaFailed = 0;
+  let mediaSkipped = 0;
+  try {
+    const mediaTargets = await filterProductsMissingMedia(
+      db,
+      [...productIdsBySku.entries()].map(([sku, productId]) => ({ sku, productId })),
+    );
+    const mediaDeadline = Date.now() + MEDIA_SYNC_BUDGET_MS;
+    let mediaCursor = 0;
+    let mediaChecked = 0;
+
+    async function mediaWorker(): Promise<void> {
+      while (true) {
+        const index = mediaCursor++;
+        if (index >= mediaTargets.length) return;
+        if (Date.now() > mediaDeadline) return;
+        const target = mediaTargets[index];
+        try {
+          const media = await syncProductMedia(target.productId, db);
+          mediaChecked++;
+          if (media.cover === "created" || media.gallery === "created") mediaSynced++;
+        } catch (err) {
+          mediaFailed++;
+          console.error(`import: meedia sünk ebaõnnestus (${target.sku})`, err);
+        }
+      }
+    }
+
+    await Promise.all(
+      Array.from({ length: Math.min(MEDIA_SYNC_CONCURRENCY, mediaTargets.length) }, mediaWorker),
+    );
+    mediaSkipped = mediaTargets.length - mediaChecked - mediaFailed;
+  } catch (err) {
+    // Meediaotsingu viga ei tohi juba õnnestunud kataloogi-importi tagasi pöörata.
+    console.error("import: meediaotsing ebaõnnestus", err);
+  }
+
   // Töödeldud paketifailid kustutatakse (orphan'id ei koguks ruumi)
   for (const pf of packageFiles) await deleteArchive(pf.path);
 
@@ -1076,6 +1170,9 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
       count: applied,
       failed: failed.length,
       mediaProcessed,
+      mediaSynced,
+      mediaFailed,
+      mediaSkipped,
       assetsProcessed,
       coverChanges: coverChanges.map((c) => ({ sku: c.sku, before: c.before ?? "", after: c.after ?? "" })),
     },
@@ -1088,5 +1185,8 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     failed,
     batchId,
     assetsProcessed,
+    mediaSynced,
+    mediaFailed,
+    mediaSkipped,
   };
 }

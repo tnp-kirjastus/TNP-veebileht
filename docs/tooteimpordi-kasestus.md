@@ -149,6 +149,25 @@ Failid: `src/app/haldus/import-actions.ts`, `src/app/haldus/(protected)/import/p
   duplikaadid = ambiguous-hoiatus; sobitamatud failid = võrdluse hoiatused.
   Bucket loodud Storage API kaudu + migratsioon 040 (ON CONFLICT DO NOTHING).
 
+**TEHTUD 03.12.2026:**
+- Tootegaleriid: `commerce.product_images` read (`product_id`, `url`,
+  `sort_order`) + tootelehe galerii (pisipildid, suurem pilt). Vanade galeriide
+  ühekordne import vanalt tnp.ee WooCommerce'i lehelt:
+  `node scripts/import-product-galleries.mjs --sku <ISBN,...> [--apply]`;
+  pildid lähevad `covers` bucketisse võtmega `products/<id>/gallery/<hash>.webp`.
+- Meediasünk impordi ajal: kui Adminis rakendatakse import, otsitakse iga
+  imporditud toote puuduv kaanepilt + galerii kirjastuse avalikust kataloogist
+  `https://tnp.ee/tooted/meedia` (nimi `<ISBN>.JPG`, galerii `<ISBN>_1.jpg`,
+  `_2`, …; proovitakse ka ISBN-10/13 varianti ja laiendi suurtähte).
+  Olemasolevat kaant ega galeriid ei kirjutata üle. Töö käib impordi sees
+  (väike paralleelsus, 2-minutiline ajabudžet) — eraldi cronit ega skripti ei
+  ole; ajapiiri taha jäänud tooted võetakse järgmisel impordil uuesti ette.
+  `PUBLISHER_MEDIA_BASE_URL` saab allika vajadusel ümber suunata.
+- Legacy kaanefailide tõstutundlikkus: `npm run covers:check` võrdleb DB
+  `cover_image` viiteid `public/covers` failidega (case-insensitive) ja
+  `npm run covers:fix` nimetab failid DB viite järgi ümber. Linux/Vercel ei
+  leia `978....JPG` faili, kui DB viitab `978....jpg`.
+
 **OOTAB VEEL:**
 - **Sisunäidiste sidumine tootega:** `products.sample_pdf_key` veerg (DDL —
   SQL editor) + „Vaata sisunäidist" nupp + `product-assets` failide linkimine.

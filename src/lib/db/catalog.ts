@@ -37,6 +37,7 @@ interface VProductRow {
   is_archived: boolean;
   allow_preorder: boolean;
   is_cat_pick: boolean | null;
+  is_last_copy: boolean | null;
   cover_image: string | null;
   editions: unknown;
   effective_price: number;
@@ -50,7 +51,7 @@ interface VProductRow {
 }
 
 const CARD_COLUMNS =
-  "id,sku,title_et,title_en,slug,price,sale_price,sale_start,sale_end,stock,binding,pages,release_date,origin,is_upcoming,is_archived,allow_preorder,is_cat_pick,cover_image,effective_price,is_on_sale,series_name,series_slug,categories,category_ids,author_ids,people";
+  "id,sku,title_et,title_en,slug,price,sale_price,sale_start,sale_end,stock,binding,pages,release_date,origin,is_upcoming,is_archived,allow_preorder,is_cat_pick,is_last_copy,cover_image,effective_price,is_on_sale,series_name,series_slug,categories,category_ids,author_ids,people";
 
 function toStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
@@ -99,10 +100,13 @@ export function rowToProduct(r: VProductRow): Product {
     is_archived: r.is_archived,
     allow_preorder: r.allow_preorder,
     is_cat_pick: Boolean(r.is_cat_pick),
+    is_last_copy: Boolean(r.is_last_copy),
     cover_image: r.cover_image,
     series_name: r.series_name,
     series_slug: r.series_slug,
     categories: toStringArray(r.categories),
+    category_ids: toStringArray(r.category_ids),
+    author_ids: toStringArray(r.author_ids),
     people: toPeople(r.people),
     editions: toEditions(r.editions),
   };
@@ -140,6 +144,22 @@ export const getProductBySlug = cache(async (slug: string): Promise<Product | nu
   return data ? rowToProduct(data as unknown as VProductRow) : null;
 });
 
+/**
+ * Toote galerii lisapildid (kaanest eraldi). `url` on Storage'i objektivõti
+ * kujul `products/<id>/gallery/<hash>.webp` — esitamiseks sobib getCoverUrl.
+ */
+export const getProductImages = cache(async (productId: string): Promise<string[]> => {
+  const { data, error } = await createAdminClient()
+    .schema("commerce")
+    .from("product_images")
+    .select("url,sort_order")
+    .eq("product_id", productId)
+    .order("sort_order", { ascending: true })
+    .order("id", { ascending: true });
+  if (error) throw new Error(`getProductImages: ${error.message}`);
+  return (data ?? []).map((row) => row.url).filter((url): url is string => Boolean(url));
+});
+
 export async function getProductsByIds(ids: string[]): Promise<Product[]> {
   if (ids.length === 0) return [];
   const { data, error } = await productsTable()
@@ -161,12 +181,14 @@ export async function getNewProducts(limit = 10): Promise<Product[]> {
   return (data as unknown as VProductRow[]).map(rowToProduct);
 }
 
-export async function getSaleProducts(): Promise<Product[]> {
-  const { data, error } = await productsTable()
+export async function getSaleProducts(limit?: number): Promise<Product[]> {
+  let query = productsTable()
     .select(CARD_COLUMNS)
     .eq("is_archived", false)
     .eq("is_on_sale", true)
     .order("release_date", { ascending: false, nullsFirst: false });
+  if (limit) query = query.limit(limit);
+  const { data, error } = await query;
   if (error) throw new Error(`getSaleProducts: ${error.message}`);
   return (data as unknown as VProductRow[]).map(rowToProduct);
 }
@@ -299,12 +321,14 @@ export async function getOpenSaleProducts(limit = 10): Promise<Product[]> {
   return (data as unknown as VProductRow[]).map(rowToProduct);
 }
 
-export async function getUpcomingProducts(): Promise<Product[]> {
-  const { data, error } = await productsTable()
+export async function getUpcomingProducts(limit?: number): Promise<Product[]> {
+  let query = productsTable()
     .select(CARD_COLUMNS)
     .eq("is_archived", false)
     .eq("is_upcoming", true)
     .order("release_date", { ascending: true, nullsFirst: false });
+  if (limit) query = query.limit(limit);
+  const { data, error } = await query;
   if (error) throw new Error(`getUpcomingProducts: ${error.message}`);
   return (data as unknown as VProductRow[]).map(rowToProduct);
 }
@@ -383,8 +407,7 @@ export async function getSameSeriesProducts(product: Product, limit = 5): Promis
 }
 
 export async function getSameAuthorProducts(product: Product, limit = 5): Promise<Product[]> {
-  const row = await fetchRowById(product.id);
-  const authorIds = row?.author_ids ?? [];
+  const authorIds = product.author_ids ?? (await fetchRowById(product.id))?.author_ids ?? [];
   if (authorIds.length === 0) return [];
   const { data, error } = await productsTable()
     .select(CARD_COLUMNS)
@@ -398,8 +421,7 @@ export async function getSameAuthorProducts(product: Product, limit = 5): Promis
 }
 
 export async function getRelatedProducts(product: Product, limit = 5): Promise<Product[]> {
-  const row = await fetchRowById(product.id);
-  const categoryIds = row?.category_ids ?? [];
+  const categoryIds = product.category_ids ?? (await fetchRowById(product.id))?.category_ids ?? [];
   if (categoryIds.length === 0) return [];
   const { data, error } = await productsTable()
     .select(CARD_COLUMNS)
@@ -456,6 +478,7 @@ interface SearchRpcRow {
   is_archived: boolean;
   stock: number;
   is_cat_pick: boolean | null;
+  is_last_copy: boolean | null;
   is_on_sale: boolean;
   release_date: string | null;
   origin: string;
@@ -485,6 +508,7 @@ function searchRowToProduct(r: SearchRpcRow): Product {
     // (ilmuvad tooted kuvatakse siis loeteludes ilma hinnata).
     allow_preorder: r.allow_preorder ?? false,
     is_cat_pick: Boolean(r.is_cat_pick),
+    is_last_copy: Boolean(r.is_last_copy),
     cover_image: r.cover_image,
     series_name: null,
     series_slug: null,
@@ -596,14 +620,46 @@ export const getSeriesBySlug = cache(async (slug: string): Promise<Series | null
 });
 
 export const getPeople = cache(async (): Promise<Person[]> => {
-  const { data, error } = await createAdminClient()
-    .schema("people")
-    .from("people")
-    .select("name,slug")
-    .order("name", { ascending: true });
-  if (error) throw new Error(`getPeople: ${error.message}`);
-  return (data ?? []) as Person[];
+  // PostgREST tagastab korraga max 1000 rida — ilma tsüklita jääks enamik
+  // autoreid (2669 inimest) nähtamatuks.
+  const all: Person[] = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await createAdminClient()
+      .schema("people")
+      .from("people")
+      .select("name,slug")
+      .order("name", { ascending: true })
+      .range(from, from + 999);
+    if (error) throw new Error(`getPeople: ${error.message}`);
+    if (!data || data.length === 0) break;
+    all.push(...(data as Person[]));
+    if (data.length < 1000) break;
+    from += 1000;
+  }
+  return all;
 });
+
+/**
+ * Ainult konkreetsete nimede inimesed (nt tootelehe autorid/tõlkijad).
+ * Väldib kogu inimeste tabeli (2669 rida) laadimist igal tootelehel.
+ */
+export async function getPeopleByNames(names: string[]): Promise<Person[]> {
+  const unique = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+  if (unique.length === 0) return [];
+  const out: Person[] = [];
+  for (let i = 0; i < unique.length; i += 200) {
+    const chunk = unique.slice(i, i + 200);
+    const { data, error } = await createAdminClient()
+      .schema("people")
+      .from("people")
+      .select("name,slug")
+      .in("name", chunk);
+    if (error) throw new Error(`getPeopleByNames: ${error.message}`);
+    out.push(...((data ?? []) as Person[]));
+  }
+  return out;
+}
 
 export const getPersonBySlug = cache(async (slug: string): Promise<Person | null> => {
   const { data, error } = await createAdminClient()

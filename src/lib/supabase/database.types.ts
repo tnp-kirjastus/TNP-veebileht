@@ -101,6 +101,7 @@ export type Database = {
       allow_preorder: boolean;
       editions: Json | null;
       is_cat_pick: boolean;
+      is_last_copy: boolean;
       };
       Insert: {
       id?: string;
@@ -130,6 +131,7 @@ export type Database = {
       allow_preorder?: boolean;
       editions?: Json | null;
       is_cat_pick?: boolean;
+      is_last_copy?: boolean;
       };
       Update: {
       id?: string;
@@ -159,6 +161,7 @@ export type Database = {
       allow_preorder?: boolean;
       editions?: Json | null;
       is_cat_pick?: boolean;
+      is_last_copy?: boolean;
       };
       Relationships: [];
     };
@@ -680,6 +683,7 @@ export type Database = {
       author_ids: string[] | null;
       people: Json | null;
       is_cat_pick: boolean | null;
+      is_last_copy: boolean | null;
       };
       Insert: {
       id?: string | null;
@@ -715,6 +719,7 @@ export type Database = {
       author_ids?: string[] | null;
       people?: Json | null;
       is_cat_pick?: boolean | null;
+      is_last_copy?: boolean | null;
       };
       Update: {
       id?: string | null;
@@ -750,6 +755,7 @@ export type Database = {
       author_ids?: string[] | null;
       people?: Json | null;
       is_cat_pick?: boolean | null;
+      is_last_copy?: boolean | null;
       };
       Relationships: [];
     };

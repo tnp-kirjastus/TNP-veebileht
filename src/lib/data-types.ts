@@ -18,10 +18,16 @@ export interface Product {
   is_archived: boolean;
   allow_preorder: boolean;
   is_cat_pick?: boolean;
+  /** „Viimane eksemplar“ märge (importfaili VIIMANE EKSEMPLAR veerg). */
+  is_last_copy?: boolean;
   cover_image: string | null;
   series_name: string | null;
   series_slug: string | null;
   categories: string[];
+  /** Kategooria-UUID-d (v_products) — väldib lisapäringut seotud toodete leidmiseks. */
+  category_ids?: string[];
+  /** Autori-UUID-d (v_products) — väldib lisapäringut sama autori toodete leidmiseks. */
+  author_ids?: string[];
   people: Record<string, string[]>;
   editions?: { type: string; date: string }[];
 }

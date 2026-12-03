@@ -160,6 +160,15 @@ export async function POST(request: Request) {
   if (cart.items.length === 0) {
     return NextResponse.json({ error: "Ostukorv on tühi." }, { status: 400 });
   }
+  // Ilmuv raamat ilma ettetellimisõiguseta ei tohi tellimusse jõuda ka siis,
+  // kui see on ostukorvi jäänud enne seade muutmist.
+  const notOrderable = cart.items.find((item) => item.isUpcoming && !item.allowPreorder);
+  if (notOrderable) {
+    return NextResponse.json(
+      { error: `„${notOrderable.title}” ilmub alles hiljem ega ole ettetellitav. Eemalda see ostukorvist.` },
+      { status: 409 },
+    );
+  }
   const requested = [...requestedItems].sort((a, b) => a.slug.localeCompare(b.slug));
   const authoritative = cart.items.map(({ slug, quantity }) => ({ slug, quantity })).sort((a, b) => a.slug.localeCompare(b.slug));
   if (JSON.stringify(requested) !== JSON.stringify(authoritative)) {

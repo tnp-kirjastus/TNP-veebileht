@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 function mapProduct(p: Product) {
   const onSale = isOnSale(p);
-  return { slug: p.slug, title: p.title_et, author: p.people.author?.join(", ") || "", price: p.price, salePrice: p.sale_price, effectivePrice: onSale ? p.sale_price! : p.price, coverImage: p.cover_image, isUpcoming: p.is_upcoming, allowPreorder: p.allow_preorder, isOnSale: onSale, salePercent: onSale && p.sale_price ? Math.round(((p.price - p.sale_price) / p.price) * 100) : 0 };
+  return { slug: p.slug, title: p.title_et, author: p.people.author?.join(", ") || "", price: p.price, salePrice: p.sale_price, effectivePrice: onSale ? p.sale_price! : p.price, coverImage: p.cover_image, isUpcoming: p.is_upcoming, allowPreorder: p.allow_preorder, isLastCopy: p.is_last_copy, isOnSale: onSale, salePercent: onSale && p.sale_price ? Math.round(((p.price - p.sale_price) / p.price) * 100) : 0 };
 }
 
 const FALLBACK_CARDS: HomepageCard[] = [
@@ -94,16 +94,22 @@ const SECTION_BG = ["bg-white", "bg-[#fffbf6]", "bg-[#f7f7f7]"];
 export default async function HomePage() {
   // Esilehe sektsioonid tulevad 1:1 halduri seadetest (või vaikesektsioonidest,
   // mis on halduriga identsed) — pealkiri, toodete arv, link ja järjekord.
-  const sections = (await getHomepageSections()).filter((s) => s.isVisible);
+  // Kolm sõltumatut päringut käivad korraga, et vältida järjestikust ootamist.
+  const [sectionConfig, heroConfig, cmsCards] = await Promise.all([
+    getHomepageSections(),
+    getHomepageHero(),
+    getHomepageCards(),
+  ]);
+  const sections = sectionConfig.filter((s) => s.isVisible);
 
   // Iga allika koordinaator päritakse korra, ka siis kui seda kasutavad
   // mitu sektsiooni.
   const sources = new Set(sections.map((s) => s.source));
   const [newProducts, saleProducts, openSaleProducts, upcomingProducts] = await Promise.all([
     sources.has("newest") ? getNewProducts(12) : Promise.resolve([]),
-    sources.has("sale") ? getSaleProducts() : Promise.resolve([]),
+    sources.has("sale") ? getSaleProducts(12) : Promise.resolve([]),
     sources.has("sale_open") ? getOpenSaleProducts(12) : Promise.resolve([]),
-    sources.has("upcoming") ? getUpcomingProducts() : Promise.resolve([]),
+    sources.has("upcoming") ? getUpcomingProducts(12) : Promise.resolve([]),
   ]);
 
   function productsFor(section: HomepageSection) {
@@ -116,7 +122,6 @@ export default async function HomePage() {
       default: return []; // "category"/"manual" pole esilehel toetatud
     }
   }
-  const heroConfig = await getHomepageHero();
   const heroHeading = heroConfig?.heading || t.home.hero_title;
   const heroHeadingSize = heroConfig?.headingSize || null;
   const heroSubtext = heroConfig?.subtext || "";
@@ -127,7 +132,6 @@ export default async function HomePage() {
   const hasCta = heroConfig?.ctaLabel && heroConfig?.ctaHref;
   const hasSecondary = heroConfig?.secondaryLabel && heroConfig?.secondaryHref;
 
-  const cmsCards = await getHomepageCards();
   const featuredCards: HomepageCard[] = cmsCards.length >= 3 ? cmsCards.slice(0, 3) : FALLBACK_CARDS;
 
   return (

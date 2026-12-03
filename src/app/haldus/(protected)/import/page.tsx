@@ -46,6 +46,7 @@ const MAPPING_ALIASES: Record<string, string[]> = {
   is_upcoming: ["ilmumas"],
   allow_preorder: ["ettetellimus"],
   is_cat: ["kass"],
+  is_last_copy: ["viimane eksemplar"],
   categories: ["tootekategooriad", "kategooriad"],
   series: ["toote sari", "sari"],
   authors: ["toote autor", "autorid"],
@@ -114,6 +115,7 @@ export default function ImportPage() {
   const [error, setError] = useState("");
   const [applied, setApplied] = useState<number | null>(null);
   const [assetsApplied, setAssetsApplied] = useState<number>(0);
+  const [mediaResult, setMediaResult] = useState({ synced: 0, failed: 0, skipped: 0 });
   const [failedRows, setFailedRows] = useState<Array<{ sku: string; title: string; error: string }>>([]);
   const [packages, setPackages] = useState<Array<{ path: string; name: string; size: number }>>([]);
   const [packagesUploading, setPackagesUploading] = useState(0);
@@ -254,6 +256,11 @@ export default function ImportPage() {
       if (result.success) {
         setApplied(result.applied ?? 0);
         setAssetsApplied(result.assetsProcessed ?? 0);
+        setMediaResult({
+          synced: result.mediaSynced ?? 0,
+          failed: result.mediaFailed ?? 0,
+          skipped: result.mediaSkipped ?? 0,
+        });
         setFailedRows(result.failed ?? []);
         setStep("apply");
       } else {
@@ -372,6 +379,7 @@ export default function ImportPage() {
                   { key: "is_upcoming", label: "Ilmumas (x = jah)" },
                   { key: "allow_preorder", label: "Ettetellimus (x = jah)" },
                   { key: "is_cat", label: "Kass (x = kassivalikus)" },
+                  { key: "is_last_copy", label: "Viimane eksemplar (x = jah)" },
                 ] as const).map(({ key, label }) => (
                   <label key={key} className="grid gap-1 text-xs font-bold">
                     {label}
@@ -522,6 +530,14 @@ export default function ImportPage() {
           </h2>
           <p className="text-lg font-bold">{applied} toodet imporditud või uuendatud.</p>
           {assetsApplied > 0 && <p className="text-sm text-muted mt-1">{assetsApplied} lisamaterjali (PDF/doc) salvestatud.</p>}
+          {(mediaResult.synced > 0 || mediaResult.failed > 0 || mediaResult.skipped > 0) && (
+            <p className="text-sm text-muted mt-1">
+              Meedia (/meedia): {mediaResult.synced} toote kaas või galerii täiendatud
+              {mediaResult.failed > 0 ? `, ${mediaResult.failed} ebaõnnestus` : ""}
+              {mediaResult.skipped > 0 ? `, ${mediaResult.skipped} jäi ajapiiri tõttu järgmiseks impordiks` : ""}
+              .
+            </p>
+          )}
           {failedRows.length > 0 && (
             <div className="mt-4 text-left max-w-2xl mx-auto">
               <p className="font-bold text-sm text-accent mb-2">{failedRows.length} rida ebaõnnestus — paranda fail ja impordi uuesti (õnnestunud read jäävad):</p>
@@ -532,7 +548,7 @@ export default function ImportPage() {
               </ul>
             </div>
           )}
-          <button type="button" onClick={() => { setStep("upload"); setApplied(null); setAssetsApplied(0); setFailedRows([]); setFileData([]); setResults([]); setWarnings([]); setPackages([]); if (fileRef.current) fileRef.current.value = ""; if (zipRef.current) zipRef.current.value = ""; }}
+          <button type="button" onClick={() => { setStep("upload"); setApplied(null); setAssetsApplied(0); setMediaResult({ synced: 0, failed: 0, skipped: 0 }); setFailedRows([]); setFileData([]); setResults([]); setWarnings([]); setPackages([]); if (fileRef.current) fileRef.current.value = ""; if (zipRef.current) zipRef.current.value = ""; }}
             className="mt-4 min-h-12 px-8 border border-ink bg-white text-ink font-bold hover:bg-ink hover:text-white">
             Uus import
           </button>

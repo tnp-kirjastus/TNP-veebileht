@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 interface ShippingRate {
@@ -216,5 +217,12 @@ export async function getStoreSettings(): Promise<StoreSettings> {
     return SETTINGS_DEFAULTS;
   }
 }
+
+/**
+ * React cache() dedubleerib seadete päringu ühe renderduse piires (nt layout +
+ * leht). Ei ole `unstable_cache` ega jäta vastust päringute vahele — admini
+ * muudatused on endiselt kohe live'is.
+ */
+export const getStoreSettingsCached = cache(getStoreSettings);
 
 export type { StoreSettings, ShippingRate, ShippingApi, EmailStatusTemplate };

@@ -98,8 +98,10 @@ export async function readCart(sessionId: string): Promise<CartDto> {
 export async function mutateCart(sessionId: string, slug: string, quantity: number | null) {
   const db = createAdminClient();
   const { data: product } = await db.schema("commerce").from("products")
-    .select("id,is_archived").eq("slug", slug).eq("is_archived", false).maybeSingle();
+    .select("id,is_archived,is_upcoming,allow_preorder").eq("slug", slug).eq("is_archived", false).maybeSingle();
   if (!product) throw new Error("product_not_found");
+  // Ilmuvat raamatut, millel ettetellimist pole lubatud, ei saa ostukorvi lisada.
+  if (product.is_upcoming && !product.allow_preorder) throw new Error("preorder_not_allowed");
 
   const { data: cart, error: cartError } = await db.schema("commerce").from("carts")
     .upsert({ session_id: sessionId, updated_at: new Date().toISOString() }, { onConflict: "session_id" })
