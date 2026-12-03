@@ -13,7 +13,6 @@ export const metadata: Metadata = {
 };
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
-export const dynamic = "force-dynamic";
 
 function card(product: Product) {
   return {

@@ -2,7 +2,7 @@
 /* Brand artwork has a non-standard transparent canvas retained from the approved asset. */
 /* eslint-disable @next/next/no-img-element */
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { Shell } from "./Shell";
@@ -25,7 +25,6 @@ export function Header() {
   const { open: openProfile } = useProfileDrawer();
   const { height: navIconHeight } = useNavIcon();
   const router = useRouter();
-  const pathname = usePathname();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -117,34 +116,51 @@ export function Header() {
             </div>
           </div>
 
-          <nav className="flex justify-center gap-[22px] border-t border-ink/[.06] max-[1120px]:hidden">
-            {PUBLIC_NAV_ITEMS.map((item) => {
-              const active = isPublicNavActive(item.key, item.href, pathname);
-              return (
-                <Link key={item.key} href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`relative uppercase font-extrabold text-sm py-3 whitespace-nowrap
-                    after:absolute after:left-0 after:right-0 after:bottom-[7px] after:h-[2px] after:bg-accent
-                    after:scale-x-0 after:origin-right after:transition-transform after:duration-[280ms]
-                    hover:after:scale-x-100 hover:after:origin-left ${active ? "text-accent after:scale-x-100" : "text-[#303437]"}`}>
-                  {item.label}
-                </Link>
-              );
-            })}
-            {/* Kass katab menüü rida, aga tema laius jääb rea sees alles:
-                teised menüüpunktid ei tohi paigutuse tõttu nihkuda. */}
-            <Link href="/raamatud?kass=true" aria-label="Kass" title="Kass"
-              style={{ width: Math.round(navIconHeight * CAT_ASPECT) }}
-              className="relative shrink-0 grid place-items-center text-[#303437] hover:text-accent transition-colors">
-              <span className="absolute inset-0 grid place-items-center">
-                <NavCatIcon />
-              </span>
-            </Link>
-          </nav>
+          <Suspense fallback={<NavLinks pathname={null} navIconHeight={navIconHeight} />}>
+            <NavLinksWithPathname navIconHeight={navIconHeight} />
+          </Suspense>
         </Shell>
       </header>
 
       <MobileNav open={mobileNavOpen} onClose={() => setMobileNavOpen(false)} />
     </>
+  );
+}
+
+/**
+ * usePathname vajab dünaamilise parameetriga marsruutidel <Suspense> piiri
+ * (Cache Components). Eraldi komponent hoiab Headeri ülejäänud osa staatilise.
+ */
+function NavLinksWithPathname({ navIconHeight }: { navIconHeight: number }) {
+  const pathname = usePathname();
+  return <NavLinks pathname={pathname} navIconHeight={navIconHeight} />;
+}
+
+function NavLinks({ pathname, navIconHeight }: { pathname: string | null; navIconHeight: number }) {
+  return (
+    <nav className="flex justify-center gap-[22px] border-t border-ink/[.06] max-[1120px]:hidden">
+      {PUBLIC_NAV_ITEMS.map((item) => {
+        const active = isPublicNavActive(item.key, item.href, pathname ?? "");
+        return (
+          <Link key={item.key} href={item.href}
+            aria-current={active ? "page" : undefined}
+            className={`relative uppercase font-extrabold text-sm py-3 whitespace-nowrap
+              after:absolute after:left-0 after:right-0 after:bottom-[7px] after:h-[2px] after:bg-accent
+              after:scale-x-0 after:origin-right after:transition-transform after:duration-[280ms]
+              hover:after:scale-x-100 hover:after:origin-left ${active ? "text-accent after:scale-x-100" : "text-[#303437]"}`}>
+            {item.label}
+          </Link>
+        );
+      })}
+      {/* Kass katab menüü rida, aga tema laius jääb rea sees alles:
+          teised menüüpunktid ei tohi paigutuse tõttu nihkuda. */}
+      <Link href="/raamatud?kass=true" aria-label="Kass" title="Kass"
+        style={{ width: Math.round(navIconHeight * CAT_ASPECT) }}
+        className="relative shrink-0 grid place-items-center text-[#303437] hover:text-accent transition-colors">
+        <span className="absolute inset-0 grid place-items-center">
+          <NavCatIcon />
+        </span>
+      </Link>
+    </nav>
   );
 }

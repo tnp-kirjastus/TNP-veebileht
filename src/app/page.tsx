@@ -13,7 +13,6 @@ import { isOnSale } from "@/lib/product-utils";
 import type { Product } from "@/lib/data-types";
 
 // Kõik andmed tulevad otse andmebaasist — admini muudatused peegelduvad kohe.
-export const dynamic = "force-dynamic";
 
 function mapProduct(p: Product) {
   const onSale = isOnSale(p);

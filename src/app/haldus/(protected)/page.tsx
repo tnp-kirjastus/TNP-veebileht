@@ -2,6 +2,7 @@ import Link from "next/link";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { formatEuro } from "@/lib/product-utils";
 import { getDashboardData, type DashboardOrder } from "@/lib/admin/dashboard";
+import { requireAdminSession } from "@/lib/admin-auth";
 
 function orderStatusVariant(status: string): "pending" | "paid" | "shipped" | "cancelled" {
   const m: Record<string, "pending" | "paid" | "shipped" | "cancelled"> = {
@@ -59,6 +60,9 @@ function RecentOrdersTable({ orders }: { orders: DashboardOrder[] }) {
 }
 
 export default async function AdminDashboardPage() {
+  // Cache Components: `new Date()` dashboard'is on „uncached data" — loeme
+  // enne seansi (cookies), siis on praegune aeg lubatud.
+  await requireAdminSession();
   const data = await getDashboardData();
 
   const salesCards = [

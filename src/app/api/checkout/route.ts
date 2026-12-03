@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { getCartSession, readCart } from "@/lib/cart-server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -213,6 +214,10 @@ export async function POST(request: Request) {
     total: number;
     status: string;
   };
+
+  // Laosaldod muutusid (reserveering) — storefronti kataloogicache tuleb
+  // märkida aegunuks. Route handleris kasutame revalidateTag'i, mitte updateTag'i.
+  revalidateTag("catalog", "max");
 
   // Ettetellimus: makset ei algatata
   if (result.status === "preorder") {

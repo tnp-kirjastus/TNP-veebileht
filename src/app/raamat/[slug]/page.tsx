@@ -23,7 +23,6 @@ function coverAbsoluteUrl(coverImage: string | null): string | null {
 }
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
-export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -55,13 +54,17 @@ function mapProduct(p: Product) {
 
 export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const product = await getProductBySlug(slug);
+  // Sõltumatud päringud käivad korraga — toode, seaded ja kategooriad ei
+  // pea üksteist ootama.
+  const [product, storeSettings, categories] = await Promise.all([
+    getProductBySlug(slug),
+    getStoreSettingsCached(),
+    getCategories(),
+  ]);
   if (!product) notFound();
 
   const personNames = [...new Set(Object.values(product.people).flat())];
-  const [storeSettings, categories, people, relatedCat, sameAuthor, sameSeries, galleryImages] = await Promise.all([
-    getStoreSettingsCached(),
-    getCategories(),
+  const [people, relatedCat, sameAuthor, sameSeries, galleryImages] = await Promise.all([
     getPeopleByNames(personNames),
     getRelatedProducts(product, 5),
     getSameAuthorProducts(product, 5),

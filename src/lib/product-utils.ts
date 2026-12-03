@@ -1,11 +1,19 @@
 import type { Product } from "./data-types";
 
+/** Minimaalne soodushinna kuju, et ka kerged kaardiread saaksid samu reegleid kasutada. */
+export interface SaleLike {
+  price: number;
+  sale_price: number | null;
+  sale_start?: string | null;
+  sale_end?: string | null;
+}
+
 export function getEffectivePrice(p: Product): number {
   // Ainus reegel: soodushind kehtib vaid siis, kui isOnSale on tõene.
   return isOnSale(p) ? p.sale_price! : p.price;
 }
 
-export function isOnSale(p: Product): boolean {
+export function isOnSale(p: SaleLike): boolean {
   const start = p.sale_start ? new Date(p.sale_start) : null;
   const end = p.sale_end ? new Date(p.sale_end) : null;
   return (
@@ -16,7 +24,7 @@ export function isOnSale(p: Product): boolean {
   );
 }
 
-export function getSalePercent(p: Product): number {
+export function getSalePercent(p: SaleLike): number {
   if (!isOnSale(p) || !p.sale_price || p.price === 0) return 0;
   return Math.round(((p.price - p.sale_price) / p.price) * 100);
 }

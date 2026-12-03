@@ -13,7 +13,6 @@ import { isOnSale, getSalePercent } from "@/lib/product-utils";
 import type { Product } from "@/lib/data-types";
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
-export const dynamic = "force-dynamic";
 
 interface SearchParams {
   q?: string; category?: string | string[]; origin?: string; sale?: string; upcoming?: string; archive?: string; archived?: string; kass?: string;

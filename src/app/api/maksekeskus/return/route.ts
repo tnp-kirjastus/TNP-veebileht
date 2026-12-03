@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyPaymentReturn } from "@/lib/payments/maksekeskus";
 import { ensureOrderFulfilled } from "@/lib/orders/fulfillment";
@@ -16,6 +17,8 @@ async function handle(request: Request) {
       p_merchant_identity: event.merchantIdentity, p_payload_hash: event.payloadHash,
     });
     if (result === "paid" || result === "duplicate") await ensureOrderFulfilled(event.orderReference);
+    // Makseolek võib vabastada või kinnitada laoreserveeringu.
+    revalidateTag("catalog", "max");
     const { data: order } = await db.schema("commerce").from("orders")
       .select("confirmation_token").eq("order_number", event.orderReference).maybeSingle();
     if (order?.confirmation_token) {

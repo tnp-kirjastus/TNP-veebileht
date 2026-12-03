@@ -1,11 +1,9 @@
-"use client";
+import Link from "next/link";
+import { getCoverUrlClient, getCoverSrcSet } from "@/lib/media-url";
+import { CardAddToCartButton } from "./CardAddToCartButton";
+
 /* Book-cover source aspect ratios vary; native img preserves imported dimensions. */
 /* eslint-disable @next/next/no-img-element */
-
-import Link from "next/link";
-import { useCart } from "@/lib/cart-context";
-import { useCartDrawer } from "@/lib/cart-drawer-context";
-import { getCoverUrlClient, getCoverSrcSet } from "@/lib/media-url";
 
 export interface ProductCardData {
   slug: string;
@@ -41,9 +39,6 @@ export function ProductCard({
   product: ProductCardData;
   variant?: "home" | "listing";
 }) {
-  const { addItem } = useCart();
-  const { open: openCart } = useCartDrawer();
-
   const title = product.title_et || product.title || "";
   const author = product.author_names || product.author || "";
   const price = product.price;
@@ -62,19 +57,6 @@ export function ProductCard({
   const hidePrice = isArchived || isUpcomingNoPreorder;
   const imgWidth = variant === "home" ? "w-[86%]" : "w-[75%]";
   const titleSize = variant === "home" ? "text-[20px]" : "text-[19px]";
-
-  function handleAddToCart() {
-    if (isArchived || isUpcomingNoPreorder) return;
-    addItem({
-      slug: product.slug,
-      title,
-      author,
-      price,
-      salePrice,
-      coverImage,
-    });
-    openCart();
-  }
 
   return (
     <article className="relative flex flex-col h-full py-[40px] px-5 hover:bg-ink/[0.07] group min-w-0">
@@ -130,13 +112,12 @@ export function ProductCard({
           </div>
 
           <div className="relative z-[2] flex gap-[8px] opacity-0 group-hover:opacity-100 max-[900px]:opacity-100 transition-opacity duration-[220ms]">
-            <button disabled={isArchived || isUpcomingNoPreorder} className="min-w-[42px] h-[42px] px-3 bg-panel grid place-items-center hover:bg-ink hover:text-white transition-colors disabled:bg-soft disabled:text-muted disabled:cursor-not-allowed"
-              onClick={handleAddToCart} aria-label={isArchived ? "Läbimüüdud" : isUpcomingNoPreorder ? "Ilmumas" : "Lisa ostukorvi"}>
-              {isArchived ? <span className="text-xs font-extrabold">Läbimüüdud</span> : isUpcomingNoPreorder ? <span className="text-xs font-extrabold">Ilmumas</span> :
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M6 6h15l-2 8H8L6 3H3" /><circle cx="9" cy="20" r="1.6" /><circle cx="18" cy="20" r="1.6" />
-              </svg>}
-            </button>
+            <CardAddToCartButton
+              product={{ slug: product.slug, title, author, price, salePrice, coverImage }}
+              disabled={isArchived || isUpcomingNoPreorder}
+              isArchived={isArchived}
+              isUpcomingNoPreorder={isUpcomingNoPreorder}
+            />
           </div>
         </div>
       </div>

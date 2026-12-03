@@ -4,12 +4,11 @@ import { LayoutFull, Shell } from "@/components/layout";
 // Breadcrumbs removed per client request (task 17)
 import { ProductGrid } from "@/components/store/ProductGrid";
 import { NewsletterSection } from "@/components/store/NewsletterSection";
-import { getCampaigns, getSaleProducts, isCampaignLive } from "@/lib/db/catalog";
+import { getCampaigns, getSaleProducts } from "@/lib/db/catalog";
 import { getSalePercent, isOnSale } from "@/lib/product-utils";
 import type { Product } from "@/lib/data-types";
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
-export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Soodus" };
 
 function card(product: Product) {
@@ -52,7 +51,7 @@ export default async function CampaignsPage() {
   // üks toode. Kampaania on kureeritud nimekiri (silt), mitte ainult soodushind
   // — seetõttu ei nõua tootelt kehtivat soodushinda.
   const campaignSections = campaigns
-    .filter((campaign) => isCampaignLive(campaign) && campaign.products.length > 0);
+    .filter((campaign) => campaign.isLive && campaign.products.length > 0);
 
   const taggedProductIds = new Set(campaignSections.flatMap((campaign) => campaign.products.map((p) => p.id)));
   // Varuplokk: soodustooted, mis ei kuulu ühtegi kuvatavasse kampaamiasse.

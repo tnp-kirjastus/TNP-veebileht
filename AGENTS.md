@@ -33,8 +33,17 @@ reintroduce one. Rules that keep the system coherent:
 
 - Storefront catalog reads go ONLY through `src/lib/db/catalog.ts`
   (view `commerce.v_products` + RPC `commerce.search_products`).
-- Pages render dynamically (`force-dynamic`); admin changes are live immediately.
-  Never add `revalidate`/`unstable_cache` to catalog pages.
+- Pages use Next Cache Components (`cacheComponents: true`): data functions are
+  cached with `use cache` + `cacheTag` (`catalog`, `settings`, `homepage`, `blog`)
+  and admin changes stay live because every mutation invalidates the tag via
+  `updateTag` (`src/lib/cache-tags.ts`, wired through `audit()` plus
+  settings/homepage actions) or `revalidateTag(tag, "max")` in route handlers
+  (checkout, payment webhook/return, reservation cron). Any new mutation path
+  MUST invalidate the affected tag. Never add `force-dynamic`, `revalidate` or
+  `unstable_cache`.
+- Runtime data (cookies, `searchParams`, uncached DB calls) must sit inside
+  `<Suspense>` or a `loading.tsx` boundary; `usePathname`/`useSearchParams` need
+  their own boundary on dynamic-param routes.
 - Shipping rates, VAT, email templates live in `content.settings`
   (read via `src/lib/settings.ts`); coupons in `commerce.coupons`.
   No hardcoded pricing constants in code.

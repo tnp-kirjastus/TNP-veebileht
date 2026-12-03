@@ -11,7 +11,6 @@ export const metadata: Metadata = {
 };
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
-export const dynamic = "force-dynamic";
 
 function getInitial(name: string): string {
   const parts = name.trim().split(/\s+/);

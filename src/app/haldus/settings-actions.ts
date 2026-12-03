@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireAdminSession } from "@/lib/admin-auth";
+import { invalidateSettings } from "@/lib/cache-tags";
 
 const shippingRateSchema = z.object({
   carrier: z.string().min(1),
@@ -297,6 +298,9 @@ export async function saveStoreSettings(
     const oldKey = parsed.data.theme.navIconUrl.split(COVERS_PUBLIC_MARKER)[1];
     if (oldKey) await db.storage.from("covers").remove([oldKey]);
   }
+
+  // Seaded (teema, tarne, KM) on storefrontis cache'itud eraldi tag'iga.
+  invalidateSettings();
 
   return { success: true, navIconUrl: uploadedNavIconUrl ?? parsed.data.theme.navIconUrl };
 }

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { invalidateBlog, invalidateCatalog } from "@/lib/cache-tags";
 
 export async function audit(
   actorId: string,
@@ -37,4 +38,7 @@ export async function audit(
     after_summary: summary.after ?? null,
   });
   if (error) console.error("audit_log_insert_error", { action, resourceType, code: error.code, message: error.message });
+  // Iga auditiga logitud admin-muudatus aegub ka storefronti kataloogicache'i.
+  invalidateCatalog();
+  invalidateBlog();
 }

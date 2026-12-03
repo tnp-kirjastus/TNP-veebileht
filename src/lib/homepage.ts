@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cacheLife, cacheTag } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 type HomepageHeroData = {
@@ -30,6 +31,9 @@ function cleanMediaUrl(value: unknown): string | null {
 }
 
 export async function getHomepageHero(): Promise<HomepageHeroData | null> {
+  "use cache";
+  cacheTag("homepage");
+  cacheLife("hours");
   try {
     const db = createAdminClient();
     const { data, error } = await db.schema("content").from("homepage")
@@ -76,6 +80,9 @@ export type HomepageCard = {
 };
 
 export async function getHomepageCards(): Promise<HomepageCard[]> {
+  "use cache";
+  cacheTag("homepage");
+  cacheLife("hours");
   try {
     const db = createAdminClient();
     const { data } = await db.schema("content").from("homepage")
@@ -98,6 +105,9 @@ import { DEFAULT_HOMEPAGE_SECTIONS, type HomepageSection } from "@/lib/homepage-
 // samad, mida haldur eeltäidetuna näitab. Nii on esileht ja haldur alati
 // samast seisust lähtuvad.
 export async function getHomepageSections(): Promise<HomepageSection[]> {
+  "use cache";
+  cacheTag("homepage");
+  cacheLife("hours");
   try {
     const db = createAdminClient();
     const { data } = await db.schema("content").from("homepage")

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { cache } from "react";
+import { cacheLife, cacheTag } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 interface ShippingRate {
@@ -148,8 +149,11 @@ export const SETTINGS_DEFAULTS: StoreSettings = {
 };
 
 export async function getStoreSettings(): Promise<StoreSettings> {
-  // Taotluselt mälupuhver puudub: admini muudatused peavad olema kohe live'is.
-  // Päring on väike (üks rida), seega koormus on tühine.
+  // Püsiv cache (Next Cache Components). Admin salvestab seaded serveri-
+  // toimingus, mis kutsub updateTag("settings") — muudatus on kohe nähtav.
+  "use cache";
+  cacheTag("settings");
+  cacheLife("hours");
   try {
     const db = createAdminClient();
     // select("*") — theme veerg võib vanemas andmebaasis puududa; puuduva

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { cache } from "react";
+import { cacheLife, cacheTag } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Product, Category, Series, Person } from "@/lib/data-types";
 
@@ -120,6 +121,56 @@ function productsTable() {
   return createAdminClient().schema("commerce").from("v_products");
 }
 
+const PAGE_SIZE = 1000; // PostgREST tagastab korraga max 1000 rida
+const PAGE_PARALLELISM = 4;
+
+interface PageResult<T> {
+  data: T[] | null;
+  error: { message: string } | null;
+}
+
+/** PostgRESTi vastuse tüüp ei kattu alati meie DTO-ga (nt view'st valitud veerud). */
+function asPage<T>(query: PromiseLike<{ data: unknown; error: { message: string } | null }>): PromiseLike<PageResult<T>> {
+  return query as unknown as PromiseLike<PageResult<T>>;
+}
+
+/**
+ * Loeb kogu tulemuse lehekülgedena, kuid järgmised leheküljed käivad
+ * paralleelselt (kuni 4 korraga). Varem käis iga lehekülg eraldi järjestikuse
+ * päringuna, mis kogus iga lehekülje kohta terve võrguringluse latentsuse.
+ */
+async function fetchAllPages<T>(
+  label: string,
+  fetchPage: (from: number, to: number) => PromiseLike<PageResult<T>>,
+): Promise<T[]> {
+  const first = await fetchPage(0, PAGE_SIZE - 1);
+  if (first.error) throw new Error(`${label}: ${first.error.message}`);
+  const rows: T[] = [...(first.data ?? [])];
+  if (rows.length < PAGE_SIZE) return rows;
+
+  let page = 1;
+  for (;;) {
+    const batch = await Promise.all(
+      Array.from({ length: PAGE_PARALLELISM }, (_, i) =>
+        fetchPage((page + i) * PAGE_SIZE, (page + i) * PAGE_SIZE + PAGE_SIZE - 1),
+      ),
+    );
+    let done = false;
+    for (const result of batch) {
+      if (result.error) throw new Error(`${label}: ${result.error.message}`);
+      const pageRows = result.data ?? [];
+      rows.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) {
+        done = true;
+        break;
+      }
+    }
+    if (done) break;
+    page += PAGE_PARALLELISM;
+  }
+  return rows;
+}
+
 async function fetchRowById(id: string): Promise<VProductRow | null> {
   const { data, error } = await productsTable()
     .select(`${CARD_COLUMNS},description_et,editions`)
@@ -136,6 +187,9 @@ async function fetchRowById(id: string): Promise<VProductRow | null> {
 // Arhiivis olevad tooted on samuti avatavad — kirjastuse toimetajad kasutavad
 // lehte bibliograafiliste andmete otsimiseks. Tooteleht märgib need "Läbimüüdud".
 export const getProductBySlug = cache(async (slug: string): Promise<Product | null> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await productsTable()
     .select(`${CARD_COLUMNS},description_et,editions`)
     .eq("slug", slug)
@@ -149,6 +203,9 @@ export const getProductBySlug = cache(async (slug: string): Promise<Product | nu
  * kujul `products/<id>/gallery/<hash>.webp` — esitamiseks sobib getCoverUrl.
  */
 export const getProductImages = cache(async (productId: string): Promise<string[]> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await createAdminClient()
     .schema("commerce")
     .from("product_images")
@@ -161,6 +218,9 @@ export const getProductImages = cache(async (productId: string): Promise<string[
 });
 
 export async function getProductsByIds(ids: string[]): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   if (ids.length === 0) return [];
   const { data, error } = await productsTable()
     .select(CARD_COLUMNS)
@@ -171,6 +231,9 @@ export async function getProductsByIds(ids: string[]): Promise<Product[]> {
 }
 
 export async function getNewProducts(limit = 10): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await productsTable()
     .select(CARD_COLUMNS)
     .eq("is_archived", false)
@@ -182,6 +245,9 @@ export async function getNewProducts(limit = 10): Promise<Product[]> {
 }
 
 export async function getSaleProducts(limit?: number): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   let query = productsTable()
     .select(CARD_COLUMNS)
     .eq("is_archived", false)
@@ -204,6 +270,8 @@ export interface Campaign {
   description: string | null;
   startsAt: string | null;
   endsAt: string | null;
+  /** Kas kampaania aken on cache'imise hetkel avatud (kuupäevadeta = püsiv). */
+  isLive: boolean;
   products: Product[];
 }
 
@@ -221,55 +289,58 @@ interface CampaignRow {
  * väärtus; kuupäevade puudumine tähendab püsikampaaniat.
  */
 const loadCampaigns = cache(async (): Promise<Campaign[]> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const db = createAdminClient();
-  const rows: CampaignRow[] = [];
-  let from = 0;
-  while (true) {
-    const { data, error } = await db
+  const rows = await fetchAllPages<CampaignRow>("getCampaigns", (from, to) =>
+    db
       .schema("content")
       .from("campaigns")
       .select("id,slug,name_et,description_et,starts_at,ends_at")
       .eq("is_active", true)
       .order("starts_at", { ascending: false, nullsFirst: false })
       .order("name_et", { ascending: true })
-      .range(from, from + 999);
-    if (error) throw new Error(`getCampaigns: ${error.message}`);
-    if (!data || data.length === 0) break;
-    rows.push(...(data as CampaignRow[]));
-    if (data.length < 1000) break;
-    from += 1000;
-  }
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
   if (rows.length === 0) return [];
 
   const campaignIds = rows.map((r) => r.id);
   const productIdsByCampaign = new Map<string, string[]>();
   for (const id of campaignIds) productIdsByCampaign.set(id, []);
 
-  let cpFrom = 0;
-  while (true) {
-    const { data, error } = await db
-      .schema("content")
-      .from("campaign_products")
-      .select("campaign_id,product_id")
-      .in("campaign_id", campaignIds)
-      .range(cpFrom, cpFrom + 999);
-    if (error) throw new Error(`getCampaigns: ${error.message}`);
-    if (!data || data.length === 0) break;
-    for (const cp of data as Array<{ campaign_id: string; product_id: string }>) {
-      productIdsByCampaign.get(String(cp.campaign_id))?.push(String(cp.product_id));
-    }
-    if (data.length < 1000) break;
-    cpFrom += 1000;
+  const campaignProducts = await fetchAllPages<{ campaign_id: string; product_id: string }>(
+    "getCampaigns",
+    (from, to) =>
+      db
+        .schema("content")
+        .from("campaign_products")
+        .select("campaign_id,product_id")
+        .in("campaign_id", campaignIds)
+        .order("campaign_id", { ascending: true })
+        .order("product_id", { ascending: true })
+        .range(from, to),
+  );
+  for (const cp of campaignProducts) {
+    productIdsByCampaign.get(String(cp.campaign_id))?.push(String(cp.product_id));
   }
 
   const allProductIds = [...new Set([...productIdsByCampaign.values()].flat())];
   const productById = new Map<string, Product>();
+  const chunks: string[][] = [];
   for (let i = 0; i < allProductIds.length; i += 200) {
-    const chunk = allProductIds.slice(i, i + 200);
-    const { data, error } = await productsTable()
-      .select(CARD_COLUMNS)
-      .in("id", chunk)
-      .eq("is_archived", false);
+    chunks.push(allProductIds.slice(i, i + 200));
+  }
+  const chunkResults = await Promise.all(
+    chunks.map((chunk) =>
+      productsTable()
+        .select(CARD_COLUMNS)
+        .in("id", chunk)
+        .eq("is_archived", false),
+    ),
+  );
+  for (const { data, error } of chunkResults) {
     if (error) throw new Error(`getCampaigns: ${error.message}`);
     for (const row of (data ?? []) as unknown as VProductRow[]) {
       const product = rowToProduct(row);
@@ -277,6 +348,7 @@ const loadCampaigns = cache(async (): Promise<Campaign[]> => {
     }
   }
 
+  const nowMs = Date.now();
   return rows.map((r) => ({
     id: r.id,
     slug: r.slug,
@@ -284,6 +356,9 @@ const loadCampaigns = cache(async (): Promise<Campaign[]> => {
     description: r.description_et,
     startsAt: r.starts_at,
     endsAt: r.ends_at,
+    isLive:
+      (!r.starts_at || new Date(r.starts_at).getTime() <= nowMs) &&
+      (!r.ends_at || new Date(r.ends_at).getTime() >= nowMs),
     products: (productIdsByCampaign.get(r.id) ?? [])
       .map((id) => productById.get(id))
       .filter((p): p is Product => Boolean(p))
@@ -296,19 +371,21 @@ export async function getCampaigns(): Promise<Campaign[]> {
 }
 
 export const getCampaignBySlug = cache(async (slug: string): Promise<Campaign | null> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const campaigns = await loadCampaigns();
   return campaigns.find((campaign) => campaign.slug === slug) ?? null;
 });
 
-// Kas kampaania aken on praegu avatud (kuupäevadeta = püsiv).
-export function isCampaignLive(campaign: Pick<Campaign, "startsAt" | "endsAt">, now = new Date()): boolean {
-  if (campaign.startsAt && new Date(campaign.startsAt).getTime() > now.getTime()) return false;
-  if (campaign.endsAt && new Date(campaign.endsAt).getTime() < now.getTime()) return false;
-  return true;
-}
+// isLive arvutatakse cache'imise hetkel (vt loadCampaigns) — eraldi funktsioon
+// loeks prerenderdusel praegust aega, mis nõuab dünaamilist andmeallikat.
 
 // Püsivalt soodsad: soodushind ilma kampaania-aknata (peegeldab RPC sale_open reeglit).
 export async function getOpenSaleProducts(limit = 10): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await productsTable()
     .select(CARD_COLUMNS)
     .eq("is_archived", false)
@@ -322,6 +399,9 @@ export async function getOpenSaleProducts(limit = 10): Promise<Product[]> {
 }
 
 export async function getUpcomingProducts(limit?: number): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   let query = productsTable()
     .select(CARD_COLUMNS)
     .eq("is_archived", false)
@@ -334,59 +414,128 @@ export async function getUpcomingProducts(limit?: number): Promise<Product[]> {
 }
 
 export async function getActiveProducts(): Promise<Product[]> {
-  // PostgREST tagastab korraga max 1000 rida — tsükkel tagab kogu kataloogi.
-  const all: VProductRow[] = [];
-  let from = 0;
-  while (true) {
-    const { data, error } = await productsTable()
-      .select(CARD_COLUMNS)
-      .eq("is_archived", false)
-      .order("title_et", { ascending: true })
-      .range(from, from + 999);
-    if (error) throw new Error(`getActiveProducts: ${error.message}`);
-    if (!data || data.length === 0) break;
-    all.push(...(data as unknown as VProductRow[]));
-    if (data.length < 1000) break;
-    from += 1000;
-  }
-  return all.map(rowToProduct);
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  const rows = await fetchAllPages<VProductRow>("getActiveProducts", (from, to) =>
+    asPage<VProductRow>(
+      productsTable()
+        .select(CARD_COLUMNS)
+        .eq("is_archived", false)
+        .order("title_et", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  );
+  return rows.map(rowToProduct);
 }
 
 // Kõik tooted (sh arhiiv) — sarjade lehtedel ja sitemapis näidatakse
 // kogu tagaloendit; arhiivis tooted kannavad "Läbimüüdud" märget.
 export async function getAllProducts(): Promise<Product[]> {
-  const all: VProductRow[] = [];
-  let from = 0;
-  while (true) {
-    const { data, error } = await productsTable()
-      .select(CARD_COLUMNS)
-      .order("title_et", { ascending: true })
-      .range(from, from + 999);
-    if (error) throw new Error(`getAllProducts: ${error.message}`);
-    if (!data || data.length === 0) break;
-    all.push(...(data as unknown as VProductRow[]));
-    if (data.length < 1000) break;
-    from += 1000;
-  }
-  return all.map(rowToProduct);
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  const rows = await fetchAllPages<VProductRow>("getAllProducts", (from, to) =>
+    asPage<VProductRow>(
+      productsTable()
+        .select(CARD_COLUMNS)
+        .order("title_et", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  );
+  return rows.map(rowToProduct);
 }
 
 export async function getArchivedProducts(): Promise<Product[]> {
-  const all: VProductRow[] = [];
-  let from = 0;
-  while (true) {
-    const { data, error } = await productsTable()
-      .select(CARD_COLUMNS)
-      .eq("is_archived", true)
-      .order("title_et", { ascending: true })
-      .range(from, from + 999);
-    if (error) throw new Error(`getArchivedProducts: ${error.message}`);
-    if (!data || data.length === 0) break;
-    all.push(...(data as unknown as VProductRow[]));
-    if (data.length < 1000) break;
-    from += 1000;
-  }
-  return all.map(rowToProduct);
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  const rows = await fetchAllPages<VProductRow>("getArchivedProducts", (from, to) =>
+    asPage<VProductRow>(
+      productsTable()
+        .select(CARD_COLUMNS)
+        .eq("is_archived", true)
+        .order("title_et", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  );
+  return rows.map(rowToProduct);
+}
+
+/**
+ * Sarjade avalehe kaardid: ainult kaardil vajalikud veerud. View arvutab
+ * iga rea kohta ainult valitud veerge (kategooriaid ja autorite ID-sid ei
+ * küsita), seega andmemaht on ~poole väiksem kui täiskaardil.
+ */
+export interface SeriesCardProduct {
+  slug: string;
+  title_et: string;
+  price: number;
+  sale_price: number | null;
+  sale_start: string | null;
+  sale_end: string | null;
+  cover_image: string | null;
+  is_upcoming: boolean;
+  allow_preorder: boolean;
+  is_last_copy: boolean;
+  is_archived: boolean;
+  release_date: string | null;
+  series_slug: string | null;
+  people: Record<string, string[]>;
+}
+
+interface VSeriesCardRow {
+  slug: string;
+  title_et: string;
+  price: number;
+  sale_price: number | null;
+  sale_start: string | null;
+  sale_end: string | null;
+  cover_image: string | null;
+  is_upcoming: boolean;
+  allow_preorder: boolean;
+  is_last_copy: boolean | null;
+  is_archived: boolean;
+  release_date: string | null;
+  series_slug: string | null;
+  people: unknown;
+}
+
+const SERIES_CARD_COLUMNS =
+  "slug,title_et,price,sale_price,sale_start,sale_end,cover_image,is_upcoming,allow_preorder,is_last_copy,is_archived,release_date,series_slug,people";
+
+export async function getSeriesIndexProducts(): Promise<SeriesCardProduct[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  const rows = await fetchAllPages<VSeriesCardRow>("getSeriesIndexProducts", (from, to) =>
+    asPage<VSeriesCardRow>(
+      productsTable()
+        .select(SERIES_CARD_COLUMNS)
+        .order("title_et", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  );
+  return rows.map((r) => ({
+    slug: r.slug,
+    title_et: r.title_et,
+    price: r.price,
+    sale_price: r.sale_price,
+    sale_start: r.sale_start,
+    sale_end: r.sale_end,
+    cover_image: r.cover_image,
+    is_upcoming: r.is_upcoming,
+    allow_preorder: r.allow_preorder,
+    is_last_copy: Boolean(r.is_last_copy),
+    is_archived: r.is_archived,
+    release_date: r.release_date,
+    series_slug: r.series_slug,
+    people: toPeople(r.people),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -394,6 +543,9 @@ export async function getArchivedProducts(): Promise<Product[]> {
 // ---------------------------------------------------------------------------
 
 export async function getSameSeriesProducts(product: Product, limit = 5): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   if (!product.series_slug) return [];
   const { data, error } = await productsTable()
     .select(CARD_COLUMNS)
@@ -407,6 +559,9 @@ export async function getSameSeriesProducts(product: Product, limit = 5): Promis
 }
 
 export async function getSameAuthorProducts(product: Product, limit = 5): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const authorIds = product.author_ids ?? (await fetchRowById(product.id))?.author_ids ?? [];
   if (authorIds.length === 0) return [];
   const { data, error } = await productsTable()
@@ -421,6 +576,9 @@ export async function getSameAuthorProducts(product: Product, limit = 5): Promis
 }
 
 export async function getRelatedProducts(product: Product, limit = 5): Promise<Product[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const categoryIds = product.category_ids ?? (await fetchRowById(product.id))?.category_ids ?? [];
   if (categoryIds.length === 0) return [];
   const { data, error } = await productsTable()
@@ -518,6 +676,9 @@ function searchRowToProduct(r: SearchRpcRow): Product {
 }
 
 export async function searchCatalogue(query: CatalogueQuery): Promise<CatalogueResult> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const db = createAdminClient();
   const args = {
     search_term: query.q ?? null,
@@ -558,6 +719,9 @@ export async function searchCatalogue(query: CatalogueQuery): Promise<CatalogueR
 // ---------------------------------------------------------------------------
 
 export const getCategories = cache(async (): Promise<Category[]> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await createAdminClient()
     .schema("commerce")
     .from("categories")
@@ -590,6 +754,9 @@ export const getCategoryTree = cache(async (): Promise<Category[]> => {
 });
 
 export const getSeries = cache(async (): Promise<Series[]> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await createAdminClient()
     .schema("content")
     .from("series")
@@ -603,6 +770,9 @@ export const getSeries = cache(async (): Promise<Series[]> => {
 });
 
 export const getSeriesBySlug = cache(async (slug: string): Promise<Series | null> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await createAdminClient()
     .schema("content")
     .from("series")
@@ -620,24 +790,20 @@ export const getSeriesBySlug = cache(async (slug: string): Promise<Series | null
 });
 
 export const getPeople = cache(async (): Promise<Person[]> => {
-  // PostgREST tagastab korraga max 1000 rida — ilma tsüklita jääks enamik
-  // autoreid (2669 inimest) nähtamatuks.
-  const all: Person[] = [];
-  let from = 0;
-  while (true) {
-    const { data, error } = await createAdminClient()
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  // PostgREST tagastab korraga max 1000 rida — fetchAllPages loeb kõik
+  // leheküljed (2669 inimest) paralleelselt.
+  return fetchAllPages<Person>("getPeople", (from, to) =>
+    createAdminClient()
       .schema("people")
       .from("people")
       .select("name,slug")
       .order("name", { ascending: true })
-      .range(from, from + 999);
-    if (error) throw new Error(`getPeople: ${error.message}`);
-    if (!data || data.length === 0) break;
-    all.push(...(data as Person[]));
-    if (data.length < 1000) break;
-    from += 1000;
-  }
-  return all;
+      .order("slug", { ascending: true })
+      .range(from, to),
+  );
 });
 
 /**
@@ -645,6 +811,9 @@ export const getPeople = cache(async (): Promise<Person[]> => {
  * Väldib kogu inimeste tabeli (2669 rida) laadimist igal tootelehel.
  */
 export async function getPeopleByNames(names: string[]): Promise<Person[]> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const unique = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
   if (unique.length === 0) return [];
   const out: Person[] = [];
@@ -662,6 +831,9 @@ export async function getPeopleByNames(names: string[]): Promise<Person[]> {
 }
 
 export const getPersonBySlug = cache(async (slug: string): Promise<Person | null> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await createAdminClient()
     .schema("people")
     .from("people")
@@ -673,6 +845,9 @@ export const getPersonBySlug = cache(async (slug: string): Promise<Person | null
 });
 
 export async function getPersonByName(name: string): Promise<Person | null> {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
   const { data, error } = await createAdminClient()
     .schema("people")
     .from("people")

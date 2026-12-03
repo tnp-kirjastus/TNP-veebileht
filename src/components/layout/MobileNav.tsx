@@ -1,14 +1,28 @@
 "use client";
 
+import { Suspense } from "react";
 import Link from "next/link";
 import { isPublicNavActive, PUBLIC_NAV_ITEMS } from "@/lib/navigation";
 import { usePathname } from "next/navigation";
 import { NavCatIcon } from "@/components/NavCatIcon";
 
 export function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const pathname = usePathname();
+  // Suletud menüüd ei renderdata kunagi — nii ei kutsuta usePathname'i
+  // prerenderduse ajal (Cache Components nõuab sellele <Suspense> piiri).
   if (!open) return null;
+  return (
+    <Suspense fallback={<MobileNavPanel open onClose={onClose} pathname={null} />}>
+      <MobileNavWithPathname onClose={onClose} />
+    </Suspense>
+  );
+}
 
+function MobileNavWithPathname({ onClose }: { onClose: () => void }) {
+  const pathname = usePathname();
+  return <MobileNavPanel open onClose={onClose} pathname={pathname} />;
+}
+
+function MobileNavPanel({ open, onClose, pathname }: { open: boolean; onClose: () => void; pathname: string | null }) {
   return (
     <>
       <div className="fixed inset-0 z-30 bg-[rgba(21,23,24,.42)]" onClick={onClose} />
@@ -18,7 +32,7 @@ export function MobileNav({ open, onClose }: { open: boolean; onClose: () => voi
         </button>
         <nav className="grid gap-2 text-[22px] font-extrabold">
           {PUBLIC_NAV_ITEMS.map((item) => {
-            const active = isPublicNavActive(item.key, item.href, pathname);
+            const active = isPublicNavActive(item.key, item.href, pathname ?? "");
             return (
             <Link key={item.key} href={item.href} onClick={onClose}
               aria-current={active ? "page" : undefined}

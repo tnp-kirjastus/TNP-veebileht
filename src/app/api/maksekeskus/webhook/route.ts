@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyPaymentMessage, verifyPaymentReturn } from "@/lib/payments/maksekeskus";
 import { ensureOrderFulfilled } from "@/lib/orders/fulfillment";
@@ -20,6 +21,8 @@ export async function POST(request: Request) {
     }
 
     if (result === "paid" || result === "duplicate") await ensureOrderFulfilled(event.orderReference);
+    // Makseolek võib vabastada või kinnitada laoreserveeringu.
+    revalidateTag("catalog", "max");
 
     return new Response("ok", { status: 200 });
   } catch (err) {
