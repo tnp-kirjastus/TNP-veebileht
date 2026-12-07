@@ -4,6 +4,7 @@ import { useActionState, useState, useRef, useCallback } from "react";
 import { saveProduct } from "@/app/haldus/product-actions";
 import { FormField } from "./FormField";
 import { getCoverUrlClient } from "@/lib/media-url";
+import { slugify } from "@/lib/slugify";
 
 interface SeriesData { id: string; slug: string; name_et: string; }
 
@@ -84,6 +85,8 @@ export function ProductForm({
   const [uploadPreview, setUploadPreview] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [editions, setEditions] = useState<Edition[]>(product.editions ?? []);
+  const [slug, setSlug] = useState(product.slug ?? "");
+  const [slugEdited, setSlugEdited] = useState(Boolean(product.slug));
   const fileRef = useRef<HTMLInputElement>(null);
 
   const originalCover = product.cover_image ?? null;
@@ -206,12 +209,12 @@ export function ProductForm({
                 <input name="sku" required minLength={3} maxLength={50} defaultValue={product.sku} className="border border-line bg-paper p-3 font-normal text-sm" />
               </FormField>
               <FormField label="URL-i nimi" required>
-                <input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" defaultValue={product.slug} className="border border-line bg-paper p-3 font-normal text-sm" />
+                <input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={slug} onChange={(e) => { setSlug(e.target.value); setSlugEdited(true); }} className="border border-line bg-paper p-3 font-normal text-sm" />
               </FormField>
             </div>
             <div className="grid grid-cols-1 gap-5 mt-5">
               <FormField label="Pealkiri (eesti keeles)" required>
-                <input name="title_et" required maxLength={300} defaultValue={product.title_et} className="border border-line bg-paper p-3 font-normal text-sm" />
+                <input name="title_et" required maxLength={300} defaultValue={product.title_et} onChange={(e) => { if (!slugEdited) setSlug(slugify(e.target.value)); }} className="border border-line bg-paper p-3 font-normal text-sm" />
               </FormField>
               <FormField label="Pealkiri (inglise keeles)">
                 <input name="title_en" maxLength={300} defaultValue={product.title_en ?? ""} className="border border-line bg-paper p-3 font-normal text-sm" />

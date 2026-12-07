@@ -1,7 +1,46 @@
-/** Eesti täpitähtede teisendus URL-sõbralikuks slugiks — ühine kogu rakenduses. */
+/** Eesti täpitähtede ja kirillitsa teisendus URL-sõbralikuks slugiks — ühine kogu rakenduses. */
+const TRANSLITERATION: Record<string, string> = {
+  "õ": "o", "ä": "a", "ö": "o", "ü": "u", "š": "s", "ž": "z",
+  "Õ": "O", "Ä": "A", "Ö": "O", "Ü": "U", "Š": "S", "Ž": "Z",
+  // Ladina diakriitikud (autorinimed, tõlketiitlid: Lázár, García, Müller…).
+  "á": "a", "à": "a", "â": "a", "ã": "a", "å": "a", "ā": "a", "ą": "a", "ă": "a",
+  "Á": "A", "À": "A", "Â": "A", "Ã": "A", "Å": "A", "Ā": "A", "Ą": "A", "Ă": "A",
+  "é": "e", "è": "e", "ê": "e", "ë": "e", "ē": "e", "ę": "e", "ě": "e", "ė": "e",
+  "É": "E", "È": "E", "Ê": "E", "Ë": "E", "Ē": "E", "Ę": "E", "Ě": "E", "Ė": "E",
+  "í": "i", "ì": "i", "î": "i", "ï": "i", "ī": "i", "į": "i",
+  "Í": "I", "Ì": "I", "Î": "I", "Ï": "I", "Ī": "I", "Į": "I",
+  "ó": "o", "ò": "o", "ô": "o", "ø": "o", "ō": "o", "ő": "o", "œ": "oe",
+  "Ó": "O", "Ò": "O", "Ô": "O", "Ø": "O", "Ō": "O", "Ő": "O", "Œ": "OE",
+  "ú": "u", "ù": "u", "û": "u", "ū": "u", "ų": "u", "ů": "u", "ű": "u",
+  "Ú": "U", "Ù": "U", "Û": "U", "Ū": "U", "Ų": "U", "Ů": "U", "Ű": "U",
+  "ñ": "n", "ń": "n", "ň": "n", "Ñ": "N", "Ń": "N", "Ň": "N",
+  "ç": "c", "ć": "c", "č": "c", "Ç": "C", "Ć": "C", "Č": "C",
+  "ý": "y", "ÿ": "y", "Ý": "Y", "Ÿ": "Y",
+  "ß": "ss", "æ": "ae", "Æ": "AE", "đ": "d", "Đ": "D", "ð": "d", "þ": "th",
+  "ł": "l", "ĺ": "l", "ľ": "l", "Ł": "L", "Ĺ": "L", "Ľ": "L",
+  "ř": "r", "ŕ": "r", "Ř": "R", "Ŕ": "R",
+  "ś": "s", "ş": "s", "Ś": "S", "Ş": "S",
+  "ź": "z", "ż": "z", "Ź": "Z", "Ż": "Z",
+  "ğ": "g", "ģ": "g", "Ğ": "G", "Ģ": "G", "ķ": "k", "Ķ": "K", "ļ": "l", "ņ": "n", "Ņ": "N",
+  // Vene/ukraina pealkirjad (raamatud, autorid, sarjad).
+  "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "jo", "ж": "zh", "з": "z",
+  "и": "i", "й": "i", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
+  "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+  "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "ju", "я": "ja",
+  "і": "i", "ї": "ji", "є": "je", "ґ": "g",
+  "А": "A", "Б": "B", "В": "V", "Г": "G", "Д": "D", "Е": "E", "Ё": "Jo", "Ж": "Zh", "З": "Z",
+  "И": "I", "Й": "I", "К": "K", "Л": "L", "М": "M", "Н": "N", "О": "O", "П": "P", "Р": "R",
+  "С": "S", "Т": "T", "У": "U", "Ф": "F", "Х": "H", "Ц": "Ts", "Ч": "Ch", "Ш": "Sh", "Щ": "Shch",
+  "Ъ": "", "Ы": "Y", "Ь": "", "Э": "E", "Ю": "Ju", "Я": "Ja",
+  "І": "I", "Ї": "Ji", "Є": "Je", "Ґ": "G",
+};
+
 export function slugify(text: string): string {
-  const t: Record<string, string> = { "õ": "o", "ä": "a", "ö": "o", "ü": "u", "š": "s", "ž": "z", "Õ": "O", "Ä": "A", "Ö": "O", "Ü": "U", "Š": "S", "Ž": "Z" };
-  let r = String(text);
-  for (const [k, v] of Object.entries(t)) r = r.replace(new RegExp(k, "g"), v);
-  return r.toLowerCase().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+  let transliterated = "";
+  for (const char of String(text)) transliterated += TRANSLITERATION[char] ?? char;
+  return transliterated.toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
 }

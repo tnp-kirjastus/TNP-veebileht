@@ -199,6 +199,22 @@ export const getProductBySlug = cache(async (slug: string): Promise<Product | nu
 });
 
 /**
+ * Toote leidmine ISBN-i järgi. Kasutusel vanade ISBN-põhiste aadresside
+ * ümbersuunamiseks pealkirjapõhisele slugile (SEO: vanad lingid ei tohi 404-ks jääda).
+ */
+export const getProductBySku = cache(async (sku: string): Promise<Product | null> => {
+  "use cache";
+  cacheTag("catalog");
+  cacheLife("minutes");
+  const { data, error } = await productsTable()
+    .select(`${CARD_COLUMNS},description_et,editions`)
+    .ilike("sku", sku)
+    .maybeSingle();
+  if (error) throw new Error(`getProductBySku: ${error.message}`);
+  return data ? rowToProduct(data as unknown as VProductRow) : null;
+});
+
+/**
  * Toote galerii lisapildid (kaanest eraldi). `url` on Storage'i objektivõti
  * kujul `products/<id>/gallery/<hash>.webp` — esitamiseks sobib getCoverUrl.
  */

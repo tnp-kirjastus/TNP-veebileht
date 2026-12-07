@@ -748,9 +748,26 @@ async function enqueueMediaQueue(
   const now = new Date().toISOString();
   const { error } = await db.schema("commerce").from("media_sync_queue").upsert(
     items.map((item) => ({ product_id: item.productId, sku: item.sku, status: "pending", updated_at: now })),
-    { onConflict: "product_id" },
+    // Juba proovitud toodet ei panda uuesti järjekorda (muidu kordub iga impordiga
+    // tuhandete meediatööde otsimine, mille tulemus on juba teada).
+    { onConflict: "product_id", ignoreDuplicates: true },
   );
   if (error) console.error("import: meedia järjekorda lisamine ebaõnnestus", error.message);
+}
+
+/**
+ * Pealkirjapõhine unikaalne slug uutele toodetele. ISBN-aadresside asemel peab
+ * inimene raamatu leidma loetava aadressi järgi; kollisioonil lisatakse -2, -3…
+ */
+async function uniqueProductSlug(db: ReturnType<typeof createAdminClient>, title: string): Promise<string> {
+  const base = slugify(title).slice(0, 180) || "raamat";
+  let slug = base;
+  for (let n = 2; n < 100; n++) {
+    const { data } = await db.schema("commerce").from("products").select("id").eq("slug", slug).maybeSingle();
+    if (!data) return slug;
+    slug = `${base}-${n}`;
+  }
+  return `${base}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 export async function applyImport(_state: unknown, formData: FormData): Promise<{
@@ -1031,7 +1048,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
         const insert: Record<string, unknown> = {
           sku,
           title_et: title,
-          slug: sku.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+          slug: await uniqueProductSlug(db, title),
           price: isNaN(price) ? 0 : price,
           stock: isNaN(stock) ? 0 : Math.max(0, stock),
           description_et: description ? sanitizeRichText(description) : null,
@@ -1248,7 +1265,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
  * Kutsutakse impordilehe avamisel automaatselt ja pärast importi, kuni
  * järjekord on tühi. Iga kutse teeb kuni ajabudžeti jagu tööd.
  */
-export async function resumeMediaQueue(): Promise<{
+export async function resumeMediaQueue(limit = 1000): Promise<{
   success?: boolean;
   synced?: number;
   failed?: number;
@@ -1259,7 +1276,8 @@ export async function resumeMediaQueue(): Promise<{
   const session = await requireAdminSession(["admin"]);
   const db = createAdminClient();
   const { data, error } = await db.schema("commerce").from("media_sync_queue")
-    .select("sku,product_id").eq("status", "pending").order("created_at", { ascending: true }).limit(1000);
+    .select("sku,product_id").eq("status", "pending").order("created_at", { ascending: true })
+    .limit(Math.min(Math.max(limit, 1), 1000));
   if (error) return { error: "Meediajärjekorda ei õnnestunud lugeda." };
 
   const rows = (data ?? []) as Array<{ sku: string; product_id: string }>;
@@ -1313,11 +1331,18 @@ export interface ImportJobSummary {
   mediaFailed: number;
   mediaSkipped: number;
   errors: Array<{ sku: string; title: string; error: string }>;
+  /** Millised tooted muutusid ja kuidas (uuendatud + uued). */
+  changes: Array<{
+    sku: string;
+    title: string;
+    status: "update" | "new";
+    changes: Array<{ field: string; before: unknown; after: unknown }>;
+  }>;
 }
 
 const EMPTY_JOB_SUMMARY: ImportJobSummary = {
   new: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0,
-  applied: 0, mediaSynced: 0, mediaFailed: 0, mediaSkipped: 0, errors: [],
+  applied: 0, mediaSynced: 0, mediaFailed: 0, mediaSkipped: 0, errors: [], changes: [],
 };
 
 export interface ImportJobState {
@@ -1334,7 +1359,11 @@ const JOB_COLUMNS = "id,file_name,status,total_rows,processed_rows,summary,last_
 
 function mergeSummary(value: unknown): ImportJobSummary {
   const partial = (value ?? {}) as Partial<ImportJobSummary>;
-  return { ...EMPTY_JOB_SUMMARY, ...partial, errors: Array.isArray(partial.errors) ? partial.errors : [] };
+  return {
+    ...EMPTY_JOB_SUMMARY, ...partial,
+    errors: Array.isArray(partial.errors) ? partial.errors : [],
+    changes: Array.isArray(partial.changes) ? partial.changes : [],
+  };
 }
 
 function toJobState(job: Record<string, unknown>): ImportJobState {
@@ -1559,6 +1588,14 @@ export async function runImportJobStep(jobId: string): Promise<ImportJobState & 
     }
 
     const prev = state.summary;
+    const changedRows = results
+      .filter((r) => r.status === "update" || r.status === "new")
+      .map((r) => ({
+        sku: r.sku,
+        title: r.title,
+        status: r.status as "update" | "new",
+        changes: r.changes.slice(0, 20),
+      }));
     const next: ImportJobSummary = {
       new: prev.new + results.filter((r) => r.status === "new").length,
       update: prev.update + results.filter((r) => r.status === "update").length,
@@ -1570,6 +1607,7 @@ export async function runImportJobStep(jobId: string): Promise<ImportJobState & 
       mediaFailed: prev.mediaFailed + mediaFailed,
       mediaSkipped: prev.mediaSkipped + mediaSkipped,
       errors: [...prev.errors, ...errors].slice(0, 200),
+      changes: [...prev.changes, ...changedRows].slice(0, 200),
     };
     const processed = state.processedRows + chunk.rows.length;
     await db.schema("commerce").from("import_jobs")

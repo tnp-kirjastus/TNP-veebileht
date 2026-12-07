@@ -9,7 +9,7 @@ export const PUBLIC_NAV_ITEMS = [
     key: "kirjastus",
     label: "Kirjastus",
     href: "/kirjastus",
-    children: [{ key: "publisher_en", label: "In english", href: "/en/publisher" }],
+    children: [{ key: "publisher_en", label: "In English", href: "/en/publisher" }],
   },
 ] as const;
 

@@ -5,9 +5,9 @@ import { NewsletterSection } from "@/components/store/NewsletterSection";
 import { AddToCartButton } from "./AddToCartButton";
 import { ProductGallery } from "./ProductGallery";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import type { Metadata } from "next";
-import { getCategories, getAllProductSlugs, getPeopleByNames, getProductBySlug, getProductImages, getRelatedProducts, getSameSeriesProducts, getSameAuthorProducts } from "@/lib/db/catalog";
+import { getCategories, getAllProductSlugs, getPeopleByNames, getProductBySku, getProductBySlug, getProductImages, getRelatedProducts, getSameSeriesProducts, getSameAuthorProducts } from "@/lib/db/catalog";
 import { isOnSale, formatEuro, formatDate, formatEditions } from "@/lib/product-utils";
 import type { Product } from "@/lib/data-types";
 import { plainText, sanitizeRichText } from "@/lib/sanitize";
@@ -69,7 +69,12 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
     getStoreSettingsCached(),
     getCategories(),
   ]);
-  if (!product) notFound();
+  if (!product) {
+    // Vana ISBN-põhine aadress → alaline ümbersuund õigele, loetavale aadressile.
+    const bySku = await getProductBySku(slug);
+    if (bySku) permanentRedirect(`/raamat/${bySku.slug}`);
+    notFound();
+  }
 
   const personNames = [...new Set(Object.values(product.people).flat())];
   const [people, relatedCat, sameAuthor, sameSeries, galleryImages] = await Promise.all([

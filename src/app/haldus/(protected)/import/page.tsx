@@ -15,8 +15,6 @@ import {
   runImportJobStep,
 } from "@/app/haldus/import-actions";
 
-type ImportMode = "full" | "partial" | "stock" | "price";
-
 // Peab ühtima serveri IMPORT_JOB_CHUNK_ROWS väärtusega (import-actions.ts).
 const IMPORT_JOB_CHUNK_ROWS = 400;
 
@@ -37,6 +35,12 @@ interface JobView {
     mediaFailed: number;
     mediaSkipped: number;
     errors: Array<{ sku: string; title: string; error: string }>;
+    changes: Array<{
+      sku: string;
+      title: string;
+      status: "update" | "new";
+      changes: Array<{ field: string; before: unknown; after: unknown }>;
+    }>;
   };
   lastError: string | null;
 }
@@ -102,6 +106,21 @@ function autoMapHeaders(headers: string[]): Record<string, string> {
   return mapping;
 }
 
+// Sama ISBN-iga ridu võib failis olla mitu (nt vana arhiivitud ja uus aktiivne
+// kirje). Import rakendab read järjekorras ja viimane jääb peale, seega võtame
+// ette ainult viimase rea ISBN-i kohta - muidu tekib iga impordiga tühja tööd.
+function dedupeBySku(rows: Record<string, string>[], skuField: string): Record<string, string>[] {
+  const lastIndex = new Map<string, number>();
+  rows.forEach((row, index) => {
+    const sku = String(row[skuField] ?? "").trim().toUpperCase();
+    if (sku) lastIndex.set(sku, index);
+  });
+  return rows.filter((row, index) => {
+    const sku = String(row[skuField] ?? "").trim().toUpperCase();
+    return !sku || lastIndex.get(sku) === index;
+  });
+}
+
 async function readTableFile(file: File): Promise<Record<string, string>[]> {
   if (file.name.endsWith(".csv") || file.name.endsWith(".tsv")) {
     const text = await file.text();
@@ -121,18 +140,24 @@ async function readTableFile(file: File): Promise<Record<string, string>[]> {
 }
 
 export default function ImportPage() {
-  const [mode, setMode] = useState<ImportMode>("partial");
   const [job, setJob] = useState<JobView | null>(null);
   const [phase, setPhase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [mediaNote, setMediaNote] = useState("");
+  const [mediaRunning, setMediaRunning] = useState(false);
+  const [mediaElapsed, setMediaElapsed] = useState(0);
+  const [mediaPending, setMediaPending] = useState(0);
+  const [mediaFinished, setMediaFinished] = useState(false);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [rowCount, setRowCount] = useState(0);
+  const [duplicateCount, setDuplicateCount] = useState(0);
   const [fileName, setFileName] = useState("");
   const [packages, setPackages] = useState<Array<{ path: string; name: string; size: number }>>([]);
   const [packagesUploading, setPackagesUploading] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const runningRef = useRef(false);
+  const rowsRef = useRef<Record<string, string>[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const zipRef = useRef<HTMLInputElement>(null);
 
@@ -147,20 +172,51 @@ export default function ImportPage() {
         setPhase("Jätkan eelmist importi sealt, kus see pooleli jäi…");
         await runLoop(resumable.id);
       } else {
-        await resumeMediaPasses(2);
+        await resumeMediaPasses(50);
       }
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function resumeMediaPasses(maxPasses: number) {
-    setMediaNote("Kontrollin pooleliolevat meediatööd…");
-    for (let pass = 0; pass < maxPasses; pass++) {
-      const result = await resumeMediaQueue();
-      if (result.error) { setMediaNote(result.error); return; }
-      if (!result.pending) { setMediaNote(""); return; }
-      setMediaNote(`Toon puuduvat meediakataloogi… ${result.pending} ootel`);
+  // Tööaja loendur: annab märku, et meediatöö päriselt kulgeb ka siis, kui loendur
+  // järgmise vastuseni veel ei liikunud.
+  useEffect(() => {
+    if (!mediaRunning) return;
+    const started = Date.now();
+    const timer = setInterval(() => setMediaElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [mediaRunning]);
+
+  // Iga kutse töötleb kuni 100 toodet, seega loendur kahaneb nähtavalt iga osa järel,
+  // mitte alles kahe minuti pärast. Töö jätkub, kuni järjekord saab tühjaks (või
+  // edenemine lakkab) — ohutu ülempiir hoiab ära lõputu taustaloopi.
+  async function resumeMediaPasses(maxParts: number) {
+    let pending = 0;
+    let previous = Number.POSITIVE_INFINITY;
+    let hadWork = false;
+    setMediaElapsed(0);
+    setMediaRunning(true);
+    try {
+      for (let part = 0; part < maxParts; part++) {
+        setMediaNote(`Toon puuduvaid kaanepilte ja galeriisid… ${pending > 0 ? `${pending} ootel, ` : ""}osa ${part + 1}/${maxParts}`);
+        const result = await resumeMediaQueue(100);
+        if (result.error) { setMediaNote(result.error); return; }
+        pending = result.pending ?? 0;
+        setMediaPending(pending);
+        // Töö oli olemas ka siis, kui viimane kirje sai selle kutsega valmis (pending = 0).
+        if (pending > 0 || (result.processed ?? 0) > 0) hadWork = true;
+        if (pending === 0) {
+          setMediaNote("");
+          if (hadWork) setMediaFinished(true);
+          return;
+        }
+        if (pending >= previous) break; // enam ei edene → jätkub järgmisel avamisel
+        previous = pending;
+      }
+      setMediaNote(`Meediatöö jätkub järgmisel lehe avamisel automaatselt — ${pending} toodet ootel.`);
+    } finally {
+      setMediaRunning(false);
     }
   }
 
@@ -189,36 +245,52 @@ export default function ImportPage() {
     } finally {
       runningRef.current = false;
       setBusy(false);
-      await resumeMediaPasses(3);
+      await resumeMediaPasses(50);
     }
   }
 
-  async function startImport(file: File, files: Array<{ path: string; name: string }>) {
+  // Fail loetakse mällu, aga import algab alles nupust „Alusta importi".
+  async function loadFile(file: File) {
     setError("");
     setJob(null);
     setPhase("");
     try {
       const rows = await readTableFile(file);
       if (rows.length === 0) { setError("Failis ei olnud ühtegi rida."); return; }
-      const headers = Object.keys(rows[0] ?? {});
-      const map = autoMapHeaders(headers);
+      const map = autoMapHeaders(Object.keys(rows[0] ?? {}));
+      const uniqueRows = dedupeBySku(rows, map.sku || "isbn");
+      rowsRef.current = uniqueRows;
       setMapping(map);
-      setRowCount(rows.length);
+      setDuplicateCount(rows.length - uniqueRows.length);
+      setRowCount(uniqueRows.length);
       setFileName(file.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
-      const created = await createImportJob({ fileName: file.name, mode, mapping: map, totalRows: rows.length, files });
+  async function beginImport() {
+    const rows = rowsRef.current;
+    if (rows.length === 0) return;
+    setError("");
+    setPhase("");
+    setBusy(true);
+    try {
+      const created = await createImportJob({
+        fileName, mode: "partial", mapping, totalRows: rows.length,
+        files: packages.map((p) => ({ path: p.path, name: p.name })),
+      });
       if (!created.jobId) { setError(created.error ?? "Importi ei õnnestunud luua."); return; }
-      setBusy(true);
       for (let offset = 0, chunkIndex = 0; offset < rows.length; offset += IMPORT_JOB_CHUNK_ROWS, chunkIndex++) {
         const chunk = rows.slice(offset, offset + IMPORT_JOB_CHUNK_ROWS);
         setPhase(`Laadin faili andmebaasi: ${offset + chunk.length}/${rows.length} rida…`);
         const appended = await appendImportRows(created.jobId, chunkIndex, chunk);
         if (appended.error) { setError(appended.error); return; }
       }
-      setBusy(false);
       await runLoop(created.jobId);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
       setBusy(false);
     }
   }
@@ -226,8 +298,7 @@ export default function ImportPage() {
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    await startImport(file, packages.map((p) => ({ path: p.path, name: p.name })));
-    if (fileRef.current) fileRef.current.value = "";
+    await loadFile(file);
   }
 
   async function handlePackages(e: React.ChangeEvent<HTMLInputElement>) {
@@ -266,7 +337,7 @@ export default function ImportPage() {
       }
     }
 
-    if (tableFile) await startImport(tableFile, uploaded);
+    if (tableFile) await loadFile(tableFile);
     if (zipRef.current) zipRef.current.value = "";
   }
 
@@ -294,41 +365,58 @@ export default function ImportPage() {
     setError("");
     setMapping({});
     setRowCount(0);
+    setDuplicateCount(0);
     setFileName("");
+    if (fileRef.current) fileRef.current.value = "";
   }
 
   const percent = job && job.totalRows > 0 ? Math.min(100, Math.round((job.processedRows / job.totalRows) * 100)) : 0;
+  // Kõik protsessid (tooteridade töö ja meediajärjekord) on lõppenud.
+  const allDone = !busy && !mediaRunning && mediaPending === 0 && (mediaFinished || job?.status === "done");
 
   return (
     <>
       <AdminPageHeader
         title="Impordi kataloog"
-        description="Laadi üles XLSX, CSV või TSV fail. Import käivitub ise ja jätkub katkestuse korral hiljem samast kohast."
+        description="Laadi üles XLSX, CSV või TSV fail ja alusta importi. Töö jätkub katkestuse korral hiljem samast kohast."
         breadcrumbs={[{ label: "Ülevaade", href: "/haldus" }, { label: "Import" }]}
       />
 
       {error && <div className="p-4 bg-accent/10 text-accent font-bold text-sm mb-6">{error}</div>}
-      {mediaNote && <div className="p-4 bg-soft border border-line text-sm font-bold mb-6">{mediaNote}</div>}
+      {mediaNote && (
+        <div role="status" className="p-4 bg-soft border border-line text-sm font-bold mb-6 flex items-center gap-2">
+          {mediaRunning && <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" aria-hidden="true" />}
+          <span>{mediaNote}</span>
+          {mediaRunning && <span className="text-muted font-normal shrink-0">({Math.floor(mediaElapsed / 60)}:{String(mediaElapsed % 60).padStart(2, "0")})</span>}
+        </div>
+      )}
+      {allDone && (
+        <div role="status" className="p-4 bg-leaf/5 border border-leaf/30 text-leaf font-bold text-sm mb-6">
+          Import on valmis. Tootefail on üles laaditud ning piltide ja galeriide täiendamine lõppenud.
+        </div>
+      )}
 
       {!job && (
-        <div className="border border-line bg-panel p-6 mb-6">
+        <div
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={async (e) => {
+            e.preventDefault();
+            setDragging(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) await loadFile(file);
+          }}
+          className={`border bg-panel p-6 mb-6 ${dragging ? "border-accent bg-soft" : "border-line"}`}>
           <h2 className="font-heading text-xl mb-4">1. Faili üleslaadimine</h2>
 
           <div className="flex flex-wrap items-end gap-4 mb-4">
             <div className="grid gap-1 flex-1 min-w-0">
               <label className="text-xs font-bold text-muted">Kataloogifail (XLSX, CSV, TSV)</label>
-              <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,.tsv" onChange={handleFile}
+              {/* Ilma accept-filtriga: mõnes opsüsteemis peidab filter muidu .xlsx faili
+                  ära. Failitüübi kontroll toimub lugemisel ja vigasest failist antakse teade. */}
+              <input ref={fileRef} type="file" onChange={handleFile}
                 className="border border-line bg-paper p-3 text-sm" />
-            </div>
-            <div className="grid gap-1">
-              <label className="text-xs font-bold text-muted">Impordi režiim</label>
-              <select value={mode} onChange={(e) => setMode(e.target.value as ImportMode)}
-                className="h-11 border border-line bg-paper px-3 text-sm font-bold">
-                <option value="partial">Osaline uuendus</option>
-                <option value="full">Täielik ülevaade</option>
-                <option value="stock">Ainult laoseis</option>
-                <option value="price">Ainult hind</option>
-              </select>
+              <span className="text-xs text-muted">…või lohista fail siia aknale.</span>
             </div>
           </div>
 
@@ -336,7 +424,7 @@ export default function ImportPage() {
             <label className="text-xs font-bold text-muted mb-1 block">
               Lisafailid (valikuline): ZIP-id või lahtised pildid / PDF / Word — failinimed = ISBN. Võib valida mitu korraga.
             </label>
-            <input ref={zipRef} type="file" accept=".zip,.png,.jpg,.jpeg,.webp,.pdf,.doc,.docx" multiple onChange={handlePackages} disabled={packagesUploading > 0}
+            <input ref={zipRef} type="file" accept=".xlsx,.xls,.csv,.tsv,.zip,.png,.jpg,.jpeg,.webp,.pdf,.doc,.docx" multiple onChange={handlePackages} disabled={packagesUploading > 0}
               className="border border-line bg-paper p-3 text-sm w-full max-w-md" />
             {packagesUploading > 0 && <p className="text-xs text-muted mt-1">Laen üles… ({packagesUploading})</p>}
             {packages.length > 0 && (
@@ -353,15 +441,25 @@ export default function ImportPage() {
           </div>
 
           <p className="text-xs text-muted">
-            Faili lisamisel alustab süsteem importi automaatselt: võrdleb kataloogiga, rakendab muudatused ja toob puuduva meedia.
+            Vali kataloogifail ja vajuta „Alusta importi“: süsteem võrdleb kataloogiga, rakendab muudatused ja toob puuduva meedia.
             Selle lehe võib ka sulgeda — töö jätkub järgmisel avamisel sealt, kus pooleli jäi.
           </p>
+
+          {rowCount > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="button" onClick={beginImport} disabled={busy || packagesUploading > 0}
+                className="min-h-12 px-8 border border-ink bg-ink text-white font-bold hover:bg-transparent hover:text-ink disabled:opacity-50">
+                Alusta importi
+              </button>
+              <span className="text-xs text-muted">{fileName} · {rowCount} rida valmis</span>
+            </div>
+          )}
 
           {busy && <p className="text-sm text-muted mt-3">{phase}</p>}
 
           {rowCount > 0 && (
             <details className="mt-4 text-xs text-muted">
-              <summary className="cursor-pointer font-bold">{fileName} · {rowCount} rida · tuvastatud veerud</summary>
+              <summary className="cursor-pointer font-bold">{fileName} · {rowCount} rida{duplicateCount > 0 ? ` (${duplicateCount} duplikaat-ISBN-i ühendatud)` : ""} · tuvastatud veerud</summary>
               <ul className="mt-2 grid gap-1">
                 {Object.entries(mapping).map(([field, header]) => <li key={field}>{field} → {header}</li>)}
               </ul>
@@ -397,6 +495,20 @@ export default function ImportPage() {
           </div>
 
           {job.lastError && <p className="mt-3 text-sm text-accent font-bold">{job.lastError}</p>}
+
+          {job.summary.changes.length > 0 && (
+            <details className="mt-3 text-xs" open>
+              <summary className="cursor-pointer font-bold">{job.summary.changes.length} muudetud toodet</summary>
+              <ul className="mt-2 grid gap-2 max-h-60 overflow-auto border border-line bg-white p-3">
+                {job.summary.changes.map((c, i) => (
+                  <li key={`${c.sku}-${i}`}>
+                    <span className="font-mono font-bold">{c.sku}</span> {c.title}{c.status === "new" ? " (uus)" : ""}
+                    <span className="text-muted">: {c.changes.map((ch) => `${ch.field} ${String(ch.before) || "∅"} → ${String(ch.after)}`).join(" · ")}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
 
           {job.summary.errors.length > 0 && (
             <details className="mt-3 text-xs">
