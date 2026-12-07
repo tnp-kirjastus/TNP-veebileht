@@ -78,9 +78,27 @@ export async function deleteOrders(_state: { error?: string; success?: boolean }
 
   const db = createAdminClient();
 
-  const { error } = await db.schema("commerce").from("orders")
-    .delete({ count: "exact" })
-    .in("id", idList);
+  const deleteByIds = () =>
+    db.schema("commerce").from("orders")
+      .delete({ count: "exact" })
+      .in("id", idList);
+
+  let { error } = await deleteByIds();
+
+  // Vanemas skeemis viitavad maksesündmused tellimusele ilma ON DELETE
+  // reeglita, mis blokeerib kustutamise. Eemaldame viite ja proovime uuesti;
+  // sündmused ise jäävad idempotentsuslogiks alles.
+  if (error?.code === "23503") {
+    const { error: detachError } = await db.schema("commerce").from("payment_events")
+      .update({ order_id: null })
+      .in("order_id", idList);
+
+    if (detachError) {
+      console.error("deleteOrders detach error:", detachError);
+    } else {
+      ({ error } = await deleteByIds());
+    }
+  }
 
   if (error) {
     console.error("deleteOrders error:", error);

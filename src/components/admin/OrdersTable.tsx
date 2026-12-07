@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { clsx } from "clsx";
 import { StatusBadge } from "@/components/admin/StatusBadge";
@@ -73,6 +74,7 @@ export function OrdersTable({
     return `/haldus/tellimused${parts.length ? "?" + parts.join("&") : ""}`;
   }
   const { toast } = useToast();
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -105,6 +107,7 @@ export function OrdersTable({
         toast(`${selectedIds.size} tellimus(t) kustutatud.`, "success");
         setSelectedIds(new Set());
         setShowDeleteConfirm(false);
+        router.refresh();
       }
     });
   }
@@ -120,6 +123,7 @@ export function OrdersTable({
       } else if (result?.success) {
         toast("Tellimus kustutatud.", "success");
         setSingleDeleteId(null);
+        router.refresh();
       }
     });
   }
