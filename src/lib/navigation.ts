@@ -5,7 +5,12 @@ export const PUBLIC_NAV_ITEMS = [
   { key: "sarjad", label: "Sarjad", href: "/sarjad" },
   { key: "autorid", label: "Autorid", href: "/autorid" },
   { key: "pakkumised", label: "Soodus", href: "/pakkumised" },
-  { key: "kirjastus", label: "Kirjastus", href: "/kirjastus" },
+  {
+    key: "kirjastus",
+    label: "Kirjastus",
+    href: "/kirjastus",
+    children: [{ key: "publisher_en", label: "In english", href: "/en/publisher" }],
+  },
 ] as const;
 
 export function isPublicNavActive(key: typeof PUBLIC_NAV_ITEMS[number]["key"], href: string, pathname: string) {

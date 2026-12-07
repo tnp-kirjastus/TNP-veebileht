@@ -99,7 +99,7 @@ export function ProductCard({
 
         <div className="grid grid-cols-[1fr_auto] gap-[10px] items-center mt-2">
           <div className="flex items-baseline gap-2">
-            {isArchived ? <span className="text-[15px] font-extrabold text-muted">Läbimüüdud</span> : hidePrice ? (
+            {isArchived ? <span className="text-[15px] font-extrabold text-muted">Läbi müüdud</span> : hidePrice ? (
               <span className="text-[15px] font-extrabold text-muted">Ilmumas</span>
             ) : isOnSale && salePrice ? (
               <>

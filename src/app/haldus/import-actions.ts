@@ -35,6 +35,8 @@ const importSchema = z.object({
   // Legacy: üks ZIP. Uus: files[] — mitu ZIP-i ja/või lahtiseid faile korraga.
   archivePath: z.string().regex(/^[0-9a-f-]{36}\.zip$/).optional(),
   files: z.array(uploadedFileSchema).max(50).optional(),
+  // Automaatse töö tükid kasutavad sama paketti korduvalt → kustutame alles töö lõpus.
+  keepFiles: z.boolean().optional(),
 });
 
 /**
@@ -688,6 +690,69 @@ async function filterProductsMissingMedia(
   return targets.filter((target) => !withCover.has(target.productId) || !withGallery.has(target.productId));
 }
 
+interface MediaSyncOutcome {
+  synced: number;
+  failed: number;
+  /** Ajabudžeti taha jäänud tooted — võetakse järgmises sessioonis uuesti ette. */
+  skipped: Array<{ sku: string; productId: string }>;
+}
+
+/**
+ * Sünkroonib puuduva kaanepildi/galerii /meedia kataloogist ajabudžeti piires.
+ * Töö on idempotentne: `skipped` tooted jäävad järjekorda ja järgmine sessioon
+ * jätkab täpselt sealt, kus pooleli jäi.
+ */
+async function syncMissingMedia(
+  db: ReturnType<typeof createAdminClient>,
+  targets: Array<{ sku: string; productId: string }>,
+): Promise<MediaSyncOutcome> {
+  const outcome: MediaSyncOutcome = { synced: 0, failed: 0, skipped: [] };
+  const mediaTargets = await filterProductsMissingMedia(db, targets);
+  if (mediaTargets.length === 0) return outcome;
+
+  const mediaDeadline = Date.now() + MEDIA_SYNC_BUDGET_MS;
+  let mediaCursor = 0;
+  const mediaDone = new Set<number>();
+
+  async function mediaWorker(): Promise<void> {
+    while (true) {
+      const index = mediaCursor++;
+      if (index >= mediaTargets.length) return;
+      if (Date.now() > mediaDeadline) return;
+      const target = mediaTargets[index];
+      try {
+        const media = await syncProductMedia(target.productId, db);
+        if (media.cover === "created" || media.gallery === "created") outcome.synced++;
+      } catch (err) {
+        outcome.failed++;
+        console.error(`import: meedia sünk ebaõnnestus (${target.sku})`, err);
+      } finally {
+        mediaDone.add(index);
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(MEDIA_SYNC_CONCURRENCY, mediaTargets.length) }, mediaWorker),
+  );
+  outcome.skipped = mediaTargets.filter((_, index) => !mediaDone.has(index));
+  return outcome;
+}
+
+/** Salvestab pooleli jäänud meediafailid järjekorda, et järgmine sessioon jätkaks. */
+async function enqueueMediaQueue(
+  db: ReturnType<typeof createAdminClient>,
+  items: Array<{ sku: string; productId: string }>,
+) {
+  if (items.length === 0) return;
+  const now = new Date().toISOString();
+  const { error } = await db.schema("commerce").from("media_sync_queue").upsert(
+    items.map((item) => ({ product_id: item.productId, sku: item.sku, status: "pending", updated_at: now })),
+    { onConflict: "product_id" },
+  );
+  if (error) console.error("import: meedia järjekorda lisamine ebaõnnestus", error.message);
+}
+
 export async function applyImport(_state: unknown, formData: FormData): Promise<{
   success?: boolean;
   applied?: number;
@@ -698,13 +763,14 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
   mediaSynced?: number;
   mediaFailed?: number;
   mediaSkipped?: number;
+  mediaSkippedSkus?: string[];
 }> {
   const session = await requireAdminSession(["admin"]);
   const raw = JSON.parse(formData.get("payload") as string);
   const parsed = importSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Vigane sisend." };
 
-  const { rows, mapping, archivePath, files } = parsed.data;
+  const { rows, mapping, archivePath, files, keepFiles } = parsed.data;
   const skuField = mapping.sku || "isbn";
   const titleField = mapping.title || "title";
   const priceField = mapping.price || "price";
@@ -1122,48 +1188,32 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
   }
 
   // Puuduvad kaaned/galeriid otsitakse /meedia kataloogist impordi käigus.
-  // Väike paralleelsus + ajabudžet hoiab ära funktsiooni ajalimiidi ületamise;
-  // ajapiiri taha jäänud tooted võetakse järgmisel impordil uuesti ette.
+  // Ajapiiri taha jäänud tooted tagastatakse kliendile, kes jätkab nendega
+  // kohe uues serveritoimingus (syncImportMedia), kuni nimekiri on tühi.
   let mediaSynced = 0;
   let mediaFailed = 0;
   let mediaSkipped = 0;
+  let mediaSkippedSkus: string[] = [];
   try {
-    const mediaTargets = await filterProductsMissingMedia(
+    const media = await syncMissingMedia(
       db,
       [...productIdsBySku.entries()].map(([sku, productId]) => ({ sku, productId })),
     );
-    const mediaDeadline = Date.now() + MEDIA_SYNC_BUDGET_MS;
-    let mediaCursor = 0;
-    let mediaChecked = 0;
-
-    async function mediaWorker(): Promise<void> {
-      while (true) {
-        const index = mediaCursor++;
-        if (index >= mediaTargets.length) return;
-        if (Date.now() > mediaDeadline) return;
-        const target = mediaTargets[index];
-        try {
-          const media = await syncProductMedia(target.productId, db);
-          mediaChecked++;
-          if (media.cover === "created" || media.gallery === "created") mediaSynced++;
-        } catch (err) {
-          mediaFailed++;
-          console.error(`import: meedia sünk ebaõnnestus (${target.sku})`, err);
-        }
-      }
-    }
-
-    await Promise.all(
-      Array.from({ length: Math.min(MEDIA_SYNC_CONCURRENCY, mediaTargets.length) }, mediaWorker),
-    );
-    mediaSkipped = mediaTargets.length - mediaChecked - mediaFailed;
+    mediaSynced = media.synced;
+    mediaFailed = media.failed;
+    mediaSkippedSkus = media.skipped.map((target) => target.sku);
+    mediaSkipped = mediaSkippedSkus.length;
+    // Pooleli jäänud meedia jääb järjekorda: järgmine sessioon jätkab
+    // automaatselt, ilma et kogu faili peaks uuesti importima.
+    await enqueueMediaQueue(db, media.skipped);
   } catch (err) {
     // Meediaotsingu viga ei tohi juba õnnestunud kataloogi-importi tagasi pöörata.
     console.error("import: meediaotsing ebaõnnestus", err);
   }
 
-  // Töödeldud paketifailid kustutatakse (orphan'id ei koguks ruumi)
-  for (const pf of packageFiles) await deleteArchive(pf.path);
+  // Töödeldud paketifailid kustutatakse (orphan'id ei koguks ruumi), välja
+  // arvatud automaatse töö korral, kus sama paketti kasutatakse tükeldatult edasi.
+  if (!keepFiles) for (const pf of packageFiles) await deleteArchive(pf.path);
 
   await audit(session.user.id, "import.applied", "commerce.product", batchId, {
     after: {
@@ -1173,6 +1223,7 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
       mediaSynced,
       mediaFailed,
       mediaSkipped,
+      mediaSkippedSkus,
       assetsProcessed,
       coverChanges: coverChanges.map((c) => ({ sku: c.sku, before: c.before ?? "", after: c.after ?? "" })),
     },
@@ -1188,5 +1239,357 @@ export async function applyImport(_state: unknown, formData: FormData): Promise<
     mediaSynced,
     mediaFailed,
     mediaSkipped,
+    mediaSkippedSkus,
   };
+}
+
+/**
+ * Jätkab eelmisest impordist pooleli jäänud meediafailide toomist.
+ * Kutsutakse impordilehe avamisel automaatselt ja pärast importi, kuni
+ * järjekord on tühi. Iga kutse teeb kuni ajabudžeti jagu tööd.
+ */
+export async function resumeMediaQueue(): Promise<{
+  success?: boolean;
+  synced?: number;
+  failed?: number;
+  processed?: number;
+  pending?: number;
+  error?: string;
+}> {
+  const session = await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const { data, error } = await db.schema("commerce").from("media_sync_queue")
+    .select("sku,product_id").eq("status", "pending").order("created_at", { ascending: true }).limit(1000);
+  if (error) return { error: "Meediajärjekorda ei õnnestunud lugeda." };
+
+  const rows = (data ?? []) as Array<{ sku: string; product_id: string }>;
+  if (rows.length === 0) return { success: true, synced: 0, failed: 0, processed: 0, pending: 0 };
+
+  const targets = rows.map((row) => ({ sku: row.sku, productId: row.product_id }));
+  const outcome = await syncMissingMedia(db, targets);
+
+  // Tehtuks märgitakse kõik, mis ei jäänud ajapiiri taha: nii need, mille meedia
+  // leiti, kui ka need, mida /meedia kataloogis ei olnudki. PostgREST-i URL-i
+  // pikkus on piiratud → väikesed tükid.
+  const skippedIds = new Set(outcome.skipped.map((target) => target.productId));
+  const doneIds = targets.map((target) => target.productId).filter((id) => !skippedIds.has(id));
+  for (let offset = 0; offset < doneIds.length; offset += 100) {
+    const chunk = doneIds.slice(offset, offset + 100);
+    const { error: doneError } = await db.schema("commerce").from("media_sync_queue")
+      .update({ status: "done", updated_at: new Date().toISOString() }).in("product_id", chunk);
+    if (doneError) {
+      console.error("import: meediajärjekorra uuendamine ebaõnnestus", doneError.message);
+      break;
+    }
+  }
+
+  const { count } = await db.schema("commerce").from("media_sync_queue")
+    .select("product_id", { count: "exact", head: true }).eq("status", "pending");
+
+  await audit(session.user.id, "import.media_resumed", "commerce.product", crypto.randomUUID(), {
+    after: { done: doneIds.length, synced: outcome.synced, failed: outcome.failed, pending: count ?? 0 },
+  });
+
+  return { success: true, synced: outcome.synced, failed: outcome.failed, processed: doneIds.length, pending: count ?? 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Automaatne imporditöö: fail salvestatakse tükkidena andmebaasi ja töödeldakse
+// ühe tüki kaupa. Sessiooni katkemisel jätkab järgmine sessioon samast kohast.
+// ---------------------------------------------------------------------------
+
+// Ridu ühe tüki kohta. Peab ühtima kliendi (import/page.tsx) sama konstandiga.
+const IMPORT_JOB_CHUNK_ROWS = 400;
+const JOB_MAX_ATTEMPTS = 5;
+
+export interface ImportJobSummary {
+  new: number;
+  update: number;
+  unchanged: number;
+  conflict: number;
+  invalid: number;
+  applied: number;
+  mediaSynced: number;
+  mediaFailed: number;
+  mediaSkipped: number;
+  errors: Array<{ sku: string; title: string; error: string }>;
+}
+
+const EMPTY_JOB_SUMMARY: ImportJobSummary = {
+  new: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0,
+  applied: 0, mediaSynced: 0, mediaFailed: 0, mediaSkipped: 0, errors: [],
+};
+
+export interface ImportJobState {
+  id: string;
+  fileName: string | null;
+  status: "queued" | "processing" | "done" | "failed" | "cancelled";
+  totalRows: number;
+  processedRows: number;
+  summary: ImportJobSummary;
+  lastError: string | null;
+}
+
+const JOB_COLUMNS = "id,file_name,status,total_rows,processed_rows,summary,last_error,updated_at" as const;
+
+function mergeSummary(value: unknown): ImportJobSummary {
+  const partial = (value ?? {}) as Partial<ImportJobSummary>;
+  return { ...EMPTY_JOB_SUMMARY, ...partial, errors: Array.isArray(partial.errors) ? partial.errors : [] };
+}
+
+function toJobState(job: Record<string, unknown>): ImportJobState {
+  return {
+    id: String(job.id),
+    fileName: job.file_name ? String(job.file_name) : null,
+    status: job.status as ImportJobState["status"],
+    totalRows: Number(job.total_rows ?? 0),
+    processedRows: Number(job.processed_rows ?? 0),
+    summary: mergeSummary(job.summary),
+    lastError: job.last_error ? String(job.last_error) : null,
+  };
+}
+
+/** Loob töö; read lisatakse seejärel tükkhaaval (appendImportRows). */
+export async function createImportJob(input: {
+  fileName: string;
+  mode: "full" | "partial" | "stock" | "price";
+  mapping: Record<string, string>;
+  totalRows: number;
+  files: Array<{ path: string; name: string }>;
+}): Promise<{ jobId?: string; error?: string }> {
+  const session = await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const { data, error } = await db.schema("commerce").from("import_jobs").insert({
+    file_name: input.fileName.slice(0, 300),
+    mode: input.mode,
+    mapping: input.mapping,
+    files: input.files,
+    total_rows: input.totalRows,
+    created_by: session.user.id,
+  }).select("id").single();
+  if (error || !data) return { error: "Importi ei õnnestunud luua." };
+  return { jobId: String((data as { id: string }).id) };
+}
+
+/** Salvestab ühe failitüki töö juurde (klient kutsub tükkide kaupa). */
+export async function appendImportRows(
+  jobId: string,
+  chunkIndex: number,
+  rows: Record<string, string>[],
+): Promise<{ ok?: boolean; error?: string }> {
+  await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const { error } = await db.schema("commerce").from("import_job_rows").insert({ job_id: jobId, chunk_index: chunkIndex, rows });
+  if (error) return { error: `Ridade salvestamine ebaõnnestus (tükk ${chunkIndex + 1}).` };
+  return { ok: true };
+}
+
+/** Viimane lõpetamata töö, mida lehe avamisel automaatselt jätkata. */
+export async function getResumableImportJob(): Promise<{ job: ImportJobState | null; error?: string }> {
+  await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const { data, error } = await db.schema("commerce").from("import_jobs")
+    .select(JOB_COLUMNS)
+    .in("status", ["queued", "processing", "failed"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) return { job: null, error: "Importi ei õnnestunud laadida." };
+  if (!data) return { job: null };
+  const record = data as unknown as Record<string, unknown>;
+  // Värskelt loodud töö võib alles faile üles laadida — teine sessioon ei tohi vahele segada.
+  if (record.status === "queued" && Date.now() - new Date(String(record.updated_at ?? 0)).getTime() < 10 * 60 * 1000) {
+    return { job: null };
+  }
+  return { job: toJobState(record) };
+}
+
+export async function cancelImportJob(jobId: string): Promise<{ ok?: boolean; error?: string }> {
+  await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const { error } = await db.schema("commerce").from("import_jobs")
+    .update({ status: "cancelled", updated_at: new Date().toISOString() })
+    .eq("id", jobId).in("status", ["queued", "processing", "failed"]);
+  if (error) return { error: "Tühistamine ebaõnnestus." };
+  return { ok: true };
+}
+
+/** Nullib ebaõnnestunud tükid ja lubab tööl uuesti proovida. */
+export async function retryImportJob(jobId: string): Promise<{ ok?: boolean; error?: string }> {
+  await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const now = new Date().toISOString();
+  await db.schema("commerce").from("import_job_rows")
+    .update({ status: "pending", attempts: 0, last_error: null, updated_at: now })
+    .eq("job_id", jobId).eq("status", "failed");
+  const { error } = await db.schema("commerce").from("import_jobs")
+    .update({ status: "processing", last_error: null, updated_at: now }).eq("id", jobId);
+  if (error) return { error: "Uuesti proovimine ebaõnnestus." };
+  return { ok: true };
+}
+
+/**
+ * Töötleb ühe tüki: võrdleb read kataloogiga ja rakendab ainult muutunud read.
+ * Klient kutsub seda järjest, kuni `done` on true. Kõik olekud on andmebaasis,
+ * seega katkenud sessioon jätkub hiljem täpselt samast tükist.
+ */
+export async function runImportJobStep(jobId: string): Promise<ImportJobState & {
+  done: boolean;
+  waiting?: boolean;
+  phase: string;
+}> {
+  await requireAdminSession(["admin"]);
+  const db = createAdminClient();
+  const now = () => new Date().toISOString();
+
+  const { data: jobData, error: jobError } = await db.schema("commerce").from("import_jobs")
+    .select(`${JOB_COLUMNS},mode,mapping,files`).eq("id", jobId).maybeSingle();
+  if (jobError || !jobData) {
+    return { id: jobId, fileName: null, status: "failed", totalRows: 0, processedRows: 0, summary: mergeSummary(null), lastError: "Importi ei leitud.", done: true, phase: "Importi ei leitud." };
+  }
+  const job = jobData as unknown as Record<string, unknown>;
+  const state = toJobState(job);
+  if (state.status === "cancelled") return { ...state, done: true, phase: "Import on tühistatud." };
+  if (state.status === "done") return { ...state, done: true, phase: "Import on lõpetatud." };
+
+  if (state.status !== "processing") {
+    await db.schema("commerce").from("import_jobs").update({ status: "processing", updated_at: now() }).eq("id", jobId);
+  }
+
+  // Eelmisest katkenud sessioonist jäänud „töös" tükid vabastatakse.
+  await db.schema("commerce").from("import_job_rows")
+    .update({ status: "pending", updated_at: now() })
+    .eq("job_id", jobId).eq("status", "processing")
+    .lt("claimed_at", new Date(Date.now() - 10 * 60 * 1000).toISOString());
+
+  const { data: claimed, error: claimError } = await db.schema("commerce").rpc("claim_import_chunk", { p_job_id: jobId });
+  if (claimError) return { ...state, done: false, phase: `Järgmise tüki võtmine ebaõnnestus: ${claimError.message}`, lastError: claimError.message };
+
+  const chunk = ((claimed ?? []) as Array<{ chunk_index: number; rows: Record<string, string>[]; attempts: number }>)[0];
+
+  if (!chunk) {
+    const { data: chunkRows } = await db.schema("commerce").from("import_job_rows").select("status").eq("job_id", jobId);
+    const list = (chunkRows ?? []) as Array<{ status: string }>;
+    const open = list.filter((r) => r.status === "pending" || r.status === "processing").length;
+    const failed = list.filter((r) => r.status === "failed").length;
+    if (open > 0) {
+      return { ...state, status: "processing", done: false, waiting: true, phase: "Teine töö jätkab seda importi…" };
+    }
+    // Kui kõiki rühmi ei jõudnudki üles laadida, ei tohi tööd valminuks lugeda.
+    if (list.length < Math.ceil(state.totalRows / IMPORT_JOB_CHUNK_ROWS)) {
+      const message = "Faili ridade laadimine jäi pooleli. Laadi sama fail uuesti.";
+      await db.schema("commerce").from("import_jobs")
+        .update({ status: "failed", last_error: message, updated_at: now() }).eq("id", jobId);
+      return { ...state, status: "failed", lastError: message, done: true, phase: message };
+    }
+    const finalStatus = failed > 0 ? "failed" : "done";
+    await db.schema("commerce").from("import_jobs").update({ status: finalStatus, updated_at: now() }).eq("id", jobId);
+    if (finalStatus === "done") {
+      const jobFiles = (job.files ?? []) as Array<{ path: string }>;
+      for (const file of jobFiles) await deleteArchive(file.path);
+    }
+    const finalState = { ...state, status: finalStatus as ImportJobState["status"] };
+    return {
+      ...finalState,
+      done: true,
+      phase: finalStatus === "done" ? "Import on lõpetatud." : "Import lõppes vigadega — vaata veateateid ja proovi uuesti.",
+    };
+  }
+
+  const from = chunk.chunk_index * IMPORT_JOB_CHUNK_ROWS + 1;
+  const to = from + chunk.rows.length - 1;
+  try {
+    const compareFd = new FormData();
+    compareFd.set("payload", JSON.stringify({ rows: chunk.rows, mode: job.mode, mapping: job.mapping, files: job.files }));
+    const compared = await compareImport({}, compareFd);
+    if (!compared.results) throw new Error(compared.error ?? "Võrdlemine ebaõnnestus.");
+    const results = compared.results;
+
+    // Rakendatakse muutunud read + sama ISBN-i muud read (duplikaatide järjekord).
+    const changedSkus = new Set(
+      results.filter((r) => r.status === "update" || r.status === "new").map((r) => r.sku.trim().toUpperCase()),
+    );
+    const applyRows = results
+      .filter((r) => changedSkus.has(r.sku.trim().toUpperCase()) && r.status !== "conflict" && r.status !== "invalid")
+      .sort((a, b) => a.row - b.row)
+      .map((r) => chunk.rows[r.row - 1])
+      .filter((row): row is Record<string, string> => Boolean(row));
+
+    const errors: Array<{ sku: string; title: string; error: string }> = results
+      .filter((r) => r.status === "invalid" || r.status === "conflict")
+      .map((r) => ({ sku: r.sku, title: r.title, error: (r.errors ?? []).join(", ") || r.status }));
+
+    let appliedCount = 0;
+    let mediaSynced = 0;
+    let mediaFailed = 0;
+    let mediaSkipped = 0;
+    if (applyRows.length > 0) {
+      const applyFd = new FormData();
+      applyFd.set("payload", JSON.stringify({ rows: applyRows, mode: job.mode, mapping: job.mapping, files: job.files, keepFiles: true }));
+      const applied = await applyImport({}, applyFd);
+      if (!applied.success) throw new Error(applied.error ?? "Rakendamine ebaõnnestus.");
+      appliedCount = applied.applied ?? 0;
+      mediaSynced = applied.mediaSynced ?? 0;
+      mediaFailed = applied.mediaFailed ?? 0;
+      mediaSkipped = applied.mediaSkipped ?? 0;
+      errors.push(...(applied.failed ?? []));
+    }
+
+    await db.schema("commerce").from("import_job_rows")
+      .update({ status: "done", last_error: null, updated_at: now() })
+      .eq("job_id", jobId).eq("chunk_index", chunk.chunk_index);
+
+    // Kõik selle tüki tooted, millel puudub kaas või galerii, pannakse meedia-
+    // järjekorda. See töötab ka muutmata ridade kohta ja jätkub järgmises sessioonis.
+    try {
+      const skuField = (job.mapping as Record<string, string>).sku || "isbn";
+      const chunkSkus = chunk.rows.map((row) => String(row[skuField] ?? "").trim()).filter(Boolean);
+      const mediaRefs: Array<{ sku: string; productId: string }> = [];
+      for (let i = 0; i < chunkSkus.length; i += MEDIA_LOOKUP_CHUNK) {
+        const { data } = await db.schema("commerce").from("products")
+          .select("id,sku").in("sku", chunkSkus.slice(i, i + MEDIA_LOOKUP_CHUNK));
+        for (const p of (data ?? []) as Array<{ id: string; sku: string }>) {
+          mediaRefs.push({ sku: String(p.sku), productId: String(p.id) });
+        }
+      }
+      await enqueueMediaQueue(db, await filterProductsMissingMedia(db, mediaRefs));
+    } catch (mediaErr) {
+      // Meediajärjekord ei tohi juba rakendatud andmete importi tagasi pöörata.
+      console.error("import: meedia järjekorda lisamine ebaõnnestus", mediaErr);
+    }
+
+    const prev = state.summary;
+    const next: ImportJobSummary = {
+      new: prev.new + results.filter((r) => r.status === "new").length,
+      update: prev.update + results.filter((r) => r.status === "update").length,
+      unchanged: prev.unchanged + results.filter((r) => r.status === "unchanged").length,
+      conflict: prev.conflict + results.filter((r) => r.status === "conflict").length,
+      invalid: prev.invalid + results.filter((r) => r.status === "invalid").length,
+      applied: prev.applied + appliedCount,
+      mediaSynced: prev.mediaSynced + mediaSynced,
+      mediaFailed: prev.mediaFailed + mediaFailed,
+      mediaSkipped: prev.mediaSkipped + mediaSkipped,
+      errors: [...prev.errors, ...errors].slice(0, 200),
+    };
+    const processed = state.processedRows + chunk.rows.length;
+    await db.schema("commerce").from("import_jobs")
+      .update({ processed_rows: processed, summary: next, last_error: null, updated_at: now() }).eq("id", jobId);
+
+    return {
+      ...state, status: "processing", processedRows: processed, summary: next, done: false,
+      phase: `Read ${from}–${to} valmis: ${next.update} uuendust, ${next.new} uut, ${appliedCount} rakendatud.`,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Tundmatu viga";
+    const nextStatus = chunk.attempts >= JOB_MAX_ATTEMPTS ? "failed" : "pending";
+    await db.schema("commerce").from("import_job_rows")
+      .update({ status: nextStatus, last_error: message, updated_at: now() })
+      .eq("job_id", jobId).eq("chunk_index", chunk.chunk_index);
+    await db.schema("commerce").from("import_jobs")
+      .update({ last_error: `Read ${from}–${to}: ${message}`, updated_at: now() }).eq("id", jobId);
+    return {
+      ...state, status: "processing", lastError: message, done: false,
+      phase: `Read ${from}–${to} ebaõnnestus (katse ${chunk.attempts}/${JOB_MAX_ATTEMPTS}): ${message}`,
+    };
+  }
 }

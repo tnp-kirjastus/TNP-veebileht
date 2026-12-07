@@ -29,7 +29,7 @@ function card(product: SeriesCardProduct) {
   };
 }
 
-// Müügil olevad ees, seejärel arhiivis teosed ("Läbimüüdud" märgisega).
+// Müügil olevad ees, seejärel arhiivis teosed ("Läbi müüdud" märgisega).
 function byAvailabilityThenDate(a: SeriesCardProduct, b: SeriesCardProduct) {
   if (a.is_archived !== b.is_archived) return a.is_archived ? 1 : -1;
   return (b.release_date || "").localeCompare(a.release_date || "") || a.title_et.localeCompare(b.title_et, "et");

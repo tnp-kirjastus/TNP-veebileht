@@ -38,7 +38,7 @@ export function AddToCartButton({ product, disabled = false }: {
   const isOutOfStock = stock === 0 && !product.isUpcoming;
 
   const label = isArchived
-    ? "Läbimüüdud"
+    ? "Läbi müüdud"
     : isUpcomingNoPreorder
       ? "Ilmumas"
       : isUpcomingPreorder

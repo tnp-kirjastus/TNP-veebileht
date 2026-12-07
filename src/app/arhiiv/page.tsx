@@ -8,8 +8,8 @@ import { searchCatalogue } from "@/lib/db/catalog";
 import type { Product } from "@/lib/data-types";
 
 export const metadata: Metadata = {
-  title: "Läbimüüdud raamatud",
-  description: "Kirjastus Tänapäev varem ilmunud ja läbimüüdud raamatute arhiiv.",
+  title: "Läbi müüdud raamatud",
+  description: "Kirjastus Tänapäev varem ilmunud ja läbi müüdud raamatute arhiiv.",
 };
 
 // Kataloog loeb otse andmebaasist — admini muudatused peegelduvad kohe.
@@ -45,8 +45,8 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
 
   return <LayoutFull>
     <section className="py-[50px] border-b border-line"><Shell>
-      <Breadcrumbs crumbs={[{ label: "Esileht", href: "/" }, { label: "Läbimüüdud" }]} />
-      <h1 className="font-heading text-[clamp(42px,7vw,78px)] leading-none mt-[18px]">Läbimüüdud</h1>
+      <Breadcrumbs crumbs={[{ label: "Esileht", href: "/" }, { label: "Läbi müüdud" }]} />
+      <h1 className="font-heading text-[clamp(42px,7vw,78px)] leading-none mt-[18px]">Läbi müüdud</h1>
       <p className="max-w-[680px] mt-4 text-muted">Kõik Tänapäeva arhiivis olevad raamatud. Neid teoseid ei saa praegu ostukorvi lisada.</p>
       <form className="mt-7 flex max-w-xl"><input type="search" name="q" defaultValue={params.q} placeholder="Otsi arhiivist" className="h-12 flex-1 border border-ink px-4" /><button className="h-12 border border-ink bg-white text-ink px-6 font-extrabold hover:bg-ink hover:text-white transition-colors">Otsi</button></form>
     </Shell></section>

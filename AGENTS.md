@@ -54,6 +54,11 @@ reintroduce one. Rules that keep the system coherent:
   Regenerate after every migration.
 - Migrations in `supabase/migrations/` are applied manually via the Supabase SQL
   editor (the app keys have no DDL access). Keep them numbered and forward-only.
+- Admin Excel import is an automated, resumable job (`commerce.import_jobs` +
+  `commerce.import_job_rows`, `commerce.media_sync_queue`): the client only adds
+  the file; the import page drives 400-row chunks and unfinished work resumes on
+  the next visit. Everything is chunked because Vercel caps function request and
+  response bodies at 4.5 MB.
 - Import packages upload browser→Storage directly via signed URLs
   (`src/lib/import-archive.ts`), never through server action payloads.
   A package may contain MULTIPLE ZIPs and/or loose files (images, PDF,

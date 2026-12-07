@@ -34,9 +34,15 @@ function MobileNavPanel({ open, onClose, pathname }: { open: boolean; onClose: (
           {PUBLIC_NAV_ITEMS.map((item) => {
             const active = isPublicNavActive(item.key, item.href, pathname ?? "");
             return (
-            <Link key={item.key} href={item.href} onClick={onClose}
-              aria-current={active ? "page" : undefined}
-              className={`py-3 border-b border-line ${active ? "text-accent" : ""}`}>{item.label}</Link>
+            <div key={item.key}>
+              <Link href={item.href} onClick={onClose}
+                aria-current={active ? "page" : undefined}
+                className={`block py-3 border-b border-line ${active ? "text-accent" : ""}`}>{item.label}</Link>
+              {"children" in item && item.children.map((child) => (
+                <Link key={child.key} href={child.href} onClick={onClose}
+                  className={`block py-2 pl-5 text-[16px] font-bold border-b border-line ${pathname === child.href ? "text-accent" : "text-muted"}`}>{child.label}</Link>
+              ))}
+            </div>
           )})}
           <Link href="/raamatud?kass=true" onClick={onClose}
             className="py-3 border-b border-line flex items-center gap-2">Kass <NavCatIcon /></Link>

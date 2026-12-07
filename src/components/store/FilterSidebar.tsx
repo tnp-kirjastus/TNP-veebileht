@@ -23,7 +23,7 @@ const QUICK_LABELS: Record<string, string> = {
   upcoming: "Ilmumas",
 };
 
-const ARCHIVE_FILTER = { key: "archive", param: "archive", value: "true", label: "Arhiiv / läbimüüdud" } as const;
+const ARCHIVE_FILTER = { key: "archive", param: "archive", value: "true", label: "Arhiiv / läbi müüdud" } as const;
 
 function getSelectedCategories(currentParams: Record<string, string | string[] | undefined>): string[] {
   const cat = currentParams.category;
@@ -178,7 +178,8 @@ export function FilterSidebar({ categories, currentParams }: {
       {isOpen && <button type="button" aria-label="Sulge filtrid" className="fixed inset-0 z-35 bg-[rgba(0,0,0,.42)] max-[880px]:block hidden" onClick={() => setIsOpen(false)} />}
 
       <aside ref={drawerRef} id="catalogue-filters" className={`sticky top-[116px] self-start pr-[26px] bg-[#fffaf3] p-5
-        max-[880px]:fixed max-[880px]:z-40 max-[880px]:inset-y-0 max-[880px]:left-0
+        max-h-[calc(100vh-136px)] overflow-y-auto overscroll-contain
+        max-[880px]:fixed max-[880px]:z-40 max-[880px]:inset-y-0 max-[880px]:left-0 max-[880px]:max-h-none
         max-[880px]:w-[min(88vw,340px)] max-[880px]:bg-paper max-[880px]:border-0 max-[880px]:overflow-auto
         ${isOpen ? "max-[880px]:translate-x-0 max-[880px]:visible" : "max-[880px]:-translate-x-[105%] max-[880px]:invisible"} max-[880px]:transition-transform max-[880px]:duration-[250ms] max-[880px]:p-6`}>
         <div className="flex justify-between items-center mb-[18px]">

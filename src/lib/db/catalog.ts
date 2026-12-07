@@ -185,7 +185,7 @@ async function fetchRowById(id: string): Promise<VProductRow | null> {
 // ---------------------------------------------------------------------------
 
 // Arhiivis olevad tooted on samuti avatavad — kirjastuse toimetajad kasutavad
-// lehte bibliograafiliste andmete otsimiseks. Tooteleht märgib need "Läbimüüdud".
+// lehte bibliograafiliste andmete otsimiseks. Tooteleht märgib need "Läbi müüdud".
 export const getProductBySlug = cache(async (slug: string): Promise<Product | null> => {
   "use cache";
   cacheTag("catalog");
@@ -431,7 +431,7 @@ export async function getActiveProducts(): Promise<Product[]> {
 }
 
 // Kõik tooted (sh arhiiv) — sarjade lehtedel ja sitemapis näidatakse
-// kogu tagaloendit; arhiivis tooted kannavad "Läbimüüdud" märget.
+// kogu tagaloendit; arhiivis tooted kannavad "Läbi müüdud" märget.
 export async function getAllProducts(): Promise<Product[]> {
   "use cache";
   cacheTag("catalog");

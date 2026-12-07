@@ -141,15 +141,33 @@ function NavLinks({ pathname, navIconHeight }: { pathname: string | null; navIco
     <nav className="flex justify-center gap-[22px] border-t border-ink/[.06] max-[1120px]:hidden">
       {PUBLIC_NAV_ITEMS.map((item) => {
         const active = isPublicNavActive(item.key, item.href, pathname ?? "");
+        const children = "children" in item ? item.children : undefined;
         return (
-          <Link key={item.key} href={item.href}
-            aria-current={active ? "page" : undefined}
-            className={`relative uppercase font-extrabold text-sm py-3 whitespace-nowrap
-              after:absolute after:left-0 after:right-0 after:bottom-[7px] after:h-[2px] after:bg-accent
-              after:scale-x-0 after:origin-right after:transition-transform after:duration-[280ms]
-              hover:after:scale-x-100 hover:after:origin-left ${active ? "text-accent after:scale-x-100" : "text-[#303437]"}`}>
-            {item.label}
-          </Link>
+          <div key={item.key} className="relative group">
+            <Link href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex items-center gap-1 uppercase font-extrabold text-sm py-3 whitespace-nowrap
+                after:absolute after:left-0 after:right-0 after:bottom-[7px] after:h-[2px] after:bg-accent
+                after:scale-x-0 after:origin-right after:transition-transform after:duration-[280ms]
+                hover:after:scale-x-100 hover:after:origin-left ${active ? "text-accent after:scale-x-100" : "text-[#303437]"}`}>
+              {item.label}
+              {children && (
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              )}
+            </Link>
+            {children && (
+              <div className="absolute left-1/2 top-full z-30 -translate-x-1/2 pt-2 invisible opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+                <div className="min-w-[150px] border border-line bg-paper py-1 shadow-[0_10px_30px_rgba(0,0,0,.08)]">
+                  {children.map((child) => (
+                    <Link key={child.key} href={child.href}
+                      className={`block px-4 py-2 text-sm font-bold whitespace-nowrap hover:text-accent ${pathname === child.href ? "text-accent" : "text-[#303437]"}`}>
+                      {child.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         );
       })}
       {/* Kass katab menüü rida, aga tema laius jääb rea sees alles:

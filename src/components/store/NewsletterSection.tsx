@@ -1,10 +1,33 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { t } from "@/lib/translations";
 import { Shell } from "../layout/Shell";
 
-export function NewsletterSection() {
+const labels = {
+  et: {
+    heading: "Liitu Tänapäev uudiskirjaga",
+    description: "Uued raamatud, ettetellimused ja kampaaniad otse sinu postkasti.",
+    placeholder: "Sinu e-posti aadress",
+    button: "Liitu",
+    sending: "Saadan…",
+    disclaimer: "Liitudes nõustud uudiskirja saamisega. Kinnitamiseks saadame sulle e-kirja.",
+    success: "Kontrolli oma postkasti ja kinnita liitumine.",
+    error: "Liitumine ebaõnnestus. Proovi uuesti.",
+  },
+  en: {
+    heading: "Join the Tänapäev newsletter",
+    description: "New books, pre-orders and campaigns straight to your inbox.",
+    placeholder: "Your email address",
+    button: "Subscribe",
+    sending: "Sending…",
+    disclaimer: "By subscribing you agree to receive our newsletter. We will send you an email to confirm.",
+    success: "Check your inbox and confirm your subscription.",
+    error: "Subscription failed. Please try again.",
+  },
+} as const;
+
+export function NewsletterSection({ locale = "et" }: { locale?: "et" | "en" }) {
+  const t = labels[locale];
   const [status, setStatus] = useState<"idle" | "sending" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
 
@@ -21,10 +44,10 @@ export function NewsletterSection() {
     if (response?.ok) {
       form.reset();
       setStatus("success");
-      setMessage(body.message);
+      setMessage(locale === "en" ? t.success : body.message);
     } else {
       setStatus("error");
-      setMessage(body?.error ?? "Liitumine ebaõnnestus. Proovi uuesti.");
+      setMessage(body?.error ?? t.error);
     }
   }
 
@@ -33,21 +56,21 @@ export function NewsletterSection() {
       <Shell>
         <div className="grid grid-cols-[1fr_1fr] gap-[34px] items-center max-[880px]:grid-cols-1">
           <div>
-            <h2 className="font-heading text-[clamp(24px,3vw,38px)] leading-[1.1]">{t.newsletter.heading}</h2>
-            <p className="mt-[10px] text-muted max-w-[400px]">{t.newsletter.description}</p>
+            <h2 className="font-heading text-[clamp(24px,3vw,38px)] leading-[1.1]">{t.heading}</h2>
+            <p className="mt-[10px] text-muted max-w-[400px]">{t.description}</p>
           </div>
           <div>
             <form onSubmit={submit} className="flex max-[640px]:flex-col max-[640px]:gap-2">
-              <input type="email" name="email" autoComplete="email" aria-label={t.newsletter.placeholder}
-                placeholder={t.newsletter.placeholder} required disabled={status === "sending"}
+              <input type="email" name="email" autoComplete="email" aria-label={t.placeholder}
+                placeholder={t.placeholder} required disabled={status === "sending"}
                 className="flex-1 min-w-0 h-[50px] border border-ink border-r-0 bg-panel px-4 outline-none max-[640px]:border-r max-[640px]:border-ink" />
               <input type="hidden" name="source" value="footer" />
               <button type="submit" disabled={status === "sending"}
                 className="h-[50px] px-6 border border-ink bg-white text-ink font-extrabold whitespace-nowrap hover:bg-ink hover:text-white transition-colors disabled:opacity-60">
-                {status === "sending" ? "Saadan…" : t.newsletter.button}
+                {status === "sending" ? t.sending : t.button}
               </button>
             </form>
-            <p className="mt-2 text-xs text-muted">Liitudes nõustud uudiskirja saamisega. Kinnitamiseks saadame sulle e-kirja.</p>
+            <p className="mt-2 text-xs text-muted">{t.disclaimer}</p>
             {message && <p role="status" className={`mt-2 text-sm ${status === "error" ? "text-red-700" : "text-green-800"}`}>{message}</p>}
           </div>
         </div>

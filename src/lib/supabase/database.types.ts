@@ -165,6 +165,36 @@ export type Database = {
       };
       Relationships: [];
     };
+    media_sync_queue: {
+      Row: {
+      product_id: string;
+      sku: string;
+      status: string;
+      attempts: number;
+      last_error: string | null;
+      created_at: string;
+      updated_at: string;
+      };
+      Insert: {
+      product_id: string;
+      sku: string;
+      status?: string;
+      attempts?: number;
+      last_error?: string | null;
+      created_at?: string;
+      updated_at?: string;
+      };
+      Update: {
+      product_id?: string;
+      sku?: string;
+      status?: string;
+      attempts?: number;
+      last_error?: string | null;
+      created_at?: string;
+      updated_at?: string;
+      };
+      Relationships: [];
+    };
     coupons: {
       Row: {
       id: string;
@@ -324,6 +354,39 @@ export type Database = {
       product_id?: string | null;
       url?: string;
       sort_order?: number | null;
+      };
+      Relationships: [];
+    };
+    import_job_rows: {
+      Row: {
+      job_id: string;
+      chunk_index: number;
+      rows: Json;
+      status: string;
+      attempts: number;
+      last_error: string | null;
+      claimed_at: string | null;
+      updated_at: string;
+      };
+      Insert: {
+      job_id: string;
+      chunk_index: number;
+      rows: Json;
+      status?: string;
+      attempts?: number;
+      last_error?: string | null;
+      claimed_at?: string | null;
+      updated_at?: string;
+      };
+      Update: {
+      job_id?: string;
+      chunk_index?: number;
+      rows?: Json;
+      status?: string;
+      attempts?: number;
+      last_error?: string | null;
+      claimed_at?: string | null;
+      updated_at?: string;
       };
       Relationships: [];
     };
@@ -648,6 +711,54 @@ export type Database = {
       };
       Relationships: [];
     };
+    import_jobs: {
+      Row: {
+      id: string;
+      file_name: string | null;
+      mode: string;
+      mapping: Json;
+      files: Json;
+      status: string;
+      total_rows: number;
+      processed_rows: number;
+      summary: Json;
+      last_error: string | null;
+      created_by: string | null;
+      created_at: string;
+      updated_at: string;
+      };
+      Insert: {
+      id?: string;
+      file_name?: string | null;
+      mode?: string;
+      mapping: Json;
+      files: Json;
+      status?: string;
+      total_rows?: number;
+      processed_rows?: number;
+      summary: Json;
+      last_error?: string | null;
+      created_by?: string | null;
+      created_at?: string;
+      updated_at?: string;
+      };
+      Update: {
+      id?: string;
+      file_name?: string | null;
+      mode?: string;
+      mapping?: Json;
+      files?: Json;
+      status?: string;
+      total_rows?: number;
+      processed_rows?: number;
+      summary?: Json;
+      last_error?: string | null;
+      created_by?: string | null;
+      created_at?: string;
+      updated_at?: string;
+      };
+      Relationships: [];
+    };
     v_products: {
       Row: {
       id: string | null;
@@ -814,6 +925,12 @@ export type Database = {
       p_error_code: string;
       p_id: string;
       p_lease_id: string;
+      };
+      Returns: unknown;
+    };
+    claim_import_chunk: {
+      Args: {
+      p_job_id: string;
       };
       Returns: unknown;
     };

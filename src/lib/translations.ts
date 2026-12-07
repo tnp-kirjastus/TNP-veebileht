@@ -49,7 +49,7 @@ export const t = {
   product: {
     add_to_cart: "Lisa ostukorvi",
     added: "Lisatud!",
-    out_of_stock: "Läbimüüdud",
+    out_of_stock: "Läbi müüdud",
     upcoming: "Ilmumas",
     details: "Toote andmed",
     isbn: "ISBN",

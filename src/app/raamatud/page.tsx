@@ -117,8 +117,8 @@ async function BooksContent({ params }: { params: SearchParams }) {
       saleEnd: params.sale_end && params.sale_end !== "open" ? params.sale_end : undefined,
       saleOpen: params.sale_start === "always" && params.sale_end === "open",
       kass: params.kass === "true",
-      // Otsing leiab ka arhiivis (läbimüüdud) olevad teosed — need kuvatakse
-      // tulemustes "Läbimüüdud" märgisega. Tavaloetelu jääb aktiivsete põhjal.
+      // Otsing leiab ka arhiivis (läbi müüdud) olevad teosed — need kuvatakse
+      // tulemustes "Läbi müüdud" märgisega. Tavaloetelu jääb aktiivsete põhjal.
       scope: showArchived ? "archived" : params.q?.trim() ? "all" : "active",
       sort: params.sort || "newest",
       page: Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1,
@@ -137,7 +137,7 @@ async function BooksContent({ params }: { params: SearchParams }) {
     && PERSON_ROLES.every((role) => !params[role]);
 
   // "arhiiv" kategooriat külgpaneelis ei kuvata — arhiiviraamatuid filtreerib
-  // eraldi "Arhiiv / läbimüüdud" lüliti (scope=archived), kategooria ise on tühi.
+  // eraldi "Arhiiv / läbi müüdud" lüliti (scope=archived), kategooria ise on tühi.
   const categoryTreeForSidebar = categoryTree
     .filter((category) => category.slug !== "arhiiv")
     .map((category, index) => ({
@@ -152,7 +152,7 @@ async function BooksContent({ params }: { params: SearchParams }) {
 
   const activeLabel = params.q ? `Otsing: "${params.q}"`
     : showArchived
-      ? "Läbimüüdud"
+      ? "Läbi müüdud"
     : params.kass === "true"
       ? "Kass"
     : isNewBooksView

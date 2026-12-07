@@ -39,10 +39,10 @@ export function CardAddToCartButton({
       disabled={disabled}
       className="min-w-[42px] h-[42px] px-3 bg-panel grid place-items-center hover:bg-ink hover:text-white transition-colors disabled:bg-soft disabled:text-muted disabled:cursor-not-allowed"
       onClick={handleAddToCart}
-      aria-label={isArchived ? "Läbimüüdud" : isUpcomingNoPreorder ? "Ilmumas" : "Lisa ostukorvi"}
+      aria-label={isArchived ? "Läbi müüdud" : isUpcomingNoPreorder ? "Ilmumas" : "Lisa ostukorvi"}
     >
       {isArchived ? (
-        <span className="text-xs font-extrabold">Läbimüüdud</span>
+        <span className="text-xs font-extrabold">Läbi müüdud</span>
       ) : isUpcomingNoPreorder ? (
         <span className="text-xs font-extrabold">Ilmumas</span>
       ) : (

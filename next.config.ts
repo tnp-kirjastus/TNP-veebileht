@@ -33,6 +33,16 @@ const nextConfig: NextConfig = {
     ];
   },
   compress: true,
+  // sharp on serveriväline natiivmoodul; Verceli funktsiooni trace peab sisaldama
+  // ka libvipsi binaarid, muidu nurjub impordi meediafailide töötlemine
+  // (ERR_DLOPEN_FAILED: libvips-cpp.so).
+  outputFileTracingIncludes: {
+    "/*": [
+      "node_modules/sharp/**/*",
+      "node_modules/@img/sharp-linux-x64/**/*",
+      "node_modules/@img/sharp-libvips-linux-x64/**/*",
+    ],
+  },
   experimental: {
     // Kataloogi-Excel (2935 rida ≈ 4,7 MB JSON-payloadina) ei mahu vaikimisi 1 MB piiri sisse.
     serverActions: {

@@ -89,7 +89,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
   const sameAuthorCards = sameAuthor.map(mapProduct);
   const sameSeriesCards = sameSeries.map(mapProduct);
   const effectivePrice = onSale && product.sale_price ? product.sale_price : product.price;
-  // Hinda ei kuvata läbimüüdud (arhiivis) teostel ega ilmuvatel raamatutel,
+  // Hinda ei kuvata läbi müüdud (arhiivis) teostel ega ilmuvatel raamatutel,
   // millel ettetellimist pole — hind avaldatakse alles ilmumisel. Samuti jääb
   // siis JSON-LD pakkumine (offers) ära, et Google hinda otsingutulemustes
   // ei näitaks.

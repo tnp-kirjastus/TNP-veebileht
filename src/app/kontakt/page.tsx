@@ -7,7 +7,7 @@ import { ContactForm } from "@/components/contact/ContactForm";
 export const metadata: Metadata = {
   title: "Kontakt",
   description: "Võta meiega ühendust — vastame esimesel võimalusel.",
-  alternates: { canonical: "/kontakt" },
+  alternates: { canonical: "/kontakt", languages: { et: "/kontakt", en: "/en/contact" } },
 };
 
 export default function ContactPage() {

@@ -34,7 +34,7 @@ const paragraphs = [
 export const metadata: Metadata = {
   title: "Kirjastus",
   description: "Saame tuttavaks — meie inimesed, kontaktandmed ja lugu.",
-  alternates: { canonical: "/kirjastus" },
+  alternates: { canonical: "/kirjastus", languages: { et: "/kirjastus", en: "/en/publisher" } },
 };
 
 export default function PublisherPage() {
